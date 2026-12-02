@@ -37,6 +37,10 @@ El gimnasio será responsable de dar de alta a los usuarios.
 ### Implementadas
 
 - Java y Spring Boot para el servidor.
+- Spring Data JPA e Hibernate para consultar las disciplinas almacenadas en PostgreSQL.
+- PostgreSQL para la persistencia de disciplinas.
+- Flyway para gestionar las migraciones de la base de datos.
+- H2 en memoria para las pruebas de integración.
 - Maven Wrapper para compilar, ejecutar pruebas y arrancar la aplicación.
 - JUnit Jupiter para las pruebas automatizadas.
 - Git y GitHub para gestionar y publicar el historial del proyecto.
@@ -44,7 +48,6 @@ El gimnasio será responsable de dar de alta a los usuarios.
 ### Previstas
 
 - React y TypeScript para la interfaz.
-- PostgreSQL para almacenar los datos.
 
 ## Estado del proyecto
 
@@ -53,38 +56,169 @@ El servidor Spring Boot dispone de cuatro rutas:
 | Método | Ruta | Función |
 |---|---|---|
 | GET | `/api/saludo` | Comprobación inicial del servidor. |
-| GET | `/api/disciplinas` | Consulta de todas las disciplinas. |
+| GET | `/api/disciplinas` | Consulta de todas las disciplinas, ordenadas por identificador. |
 | GET | `/api/disciplinas/{id}` | Consulta de una disciplina por su identificador. |
 | GET | `/api/clases` | Consulta de clases programadas, con filtro opcional por fechas. |
 
-Las disciplinas y las sesiones se representan mediante las clases `Disciplina` y `ClaseProgramada`. Los datos están definidos en el código y se mantienen en memoria, sin conexión con una base de datos.
+Las disciplinas se almacenan en la tabla `reservas.disciplina` de PostgreSQL. La clase `Disciplina` está definida como entidad JPA y `DisciplinaRepository` proporciona las operaciones de consulta.
 
-Los controladores atienden las peticiones HTTP y delegan las consultas en servicios, que reciben mediante inyección por constructor.
+Los controladores atienden las peticiones HTTP y delegan las consultas en servicios, que reciben mediante inyección por constructor. El servicio de disciplinas utiliza el repositorio para acceder a la base de datos.
+
+Las clases programadas continúan definidas en el código mediante una lista fija de objetos `ClaseProgramada`. Su persistencia está pendiente.
 
 El modelo de clases programadas establece una capacidad de 30 plazas y calcula la hora de finalización sumando 90 minutos al inicio.
 
 El filtro de clases admite un intervalo de fechas con ambos extremos incluidos. Rechaza las peticiones con una sola fecha o con el intervalo invertido.
 
-Existen ocho pruebas automatizadas: una de carga del contexto de Spring Boot, dos de búsqueda de disciplinas, dos del modelo de clases programadas y tres del filtrado por fechas. Las respuestas HTTP se han comprobado manualmente.
+Existen ocho pruebas automatizadas. La carga del contexto y las consultas del servicio de disciplinas se comprueban con Spring Boot y H2. Las pruebas del modelo de clases programadas y del filtrado por fechas se ejecutan sin arrancar Spring.
 
-Las reservas, la autenticación, la integración con PostgreSQL y la interfaz están pendientes de implementación.
+Las respuestas HTTP se han comprobado manualmente. Las consultas de disciplinas se han verificado también con PostgreSQL.
+
+Las reservas, la autenticación, la persistencia de clases programadas y la interfaz están pendientes de implementación.
 
 ## Requisitos de desarrollo
 
 - JDK que permita compilar para Java 21. El entorno comprobado utiliza JDK 24.
+- PostgreSQL disponible para ejecutar la aplicación con el perfil `local`. El entorno comprobado utiliza PostgreSQL 18.7.
 - Conexión a Internet durante la primera ejecución para descargar Maven y las dependencias.
 - Puerto 8080 disponible para arrancar el servidor.
+- Puerto 5432 disponible para PostgreSQL, según la configuración local incluida.
 
 El repositorio incluye Maven Wrapper, por lo que no es necesario instalar Maven por separado.
 
+Las pruebas automatizadas utilizan H2 en memoria y no requieren una instancia de PostgreSQL.
+
+## Preparación de PostgreSQL
+
+La configuración local utiliza:
+
+| Elemento | Valor |
+|---|---|
+| Servidor | `localhost` |
+| Puerto | `5432` |
+| Base de datos | `reservas_artes_marciales` |
+| Usuario de la aplicación | `reservas_app` |
+| Esquema | `reservas` |
+
+Estos pasos se realizan una sola vez en una instalación nueva.
+
+### Crear el usuario
+
+En pgAdmin, conectado como administrador:
+
+1. Abrir **Login/Group Roles → Create → Login/Group Role**.
+2. En **General**, introducir `reservas_app` como nombre.
+3. En **Definition**, establecer una contraseña y guardarla.
+4. En **Privileges**, activar **Can login?**.
+5. Mantener desactivados los permisos de superusuario, creación de roles, creación de bases de datos, replicación y omisión de RLS.
+6. Guardar el usuario.
+
+### Crear la base de datos y el esquema
+
+Desde el Query Tool de la base de datos `postgres`, conectado como administrador, ejecutar:
+
+```sql
+CREATE DATABASE reservas_artes_marciales;
+```
+
+Después, abrir un nuevo Query Tool sobre `reservas_artes_marciales` y ejecutar:
+
+```sql
+GRANT CONNECT ON DATABASE reservas_artes_marciales TO reservas_app;
+
+CREATE SCHEMA reservas AUTHORIZATION reservas_app;
+```
+
+El usuario `reservas_app` será propietario del esquema y podrá crear los objetos necesarios para las migraciones.
+
+Las tablas y los datos iniciales se crean mediante Flyway al arrancar la aplicación.
+
+## Configuración por perfiles
+
+### Perfil local
+
+El archivo `backend/src/main/resources/application-local.properties` contiene:
+
+```properties
+spring.datasource.url=jdbc:postgresql://localhost:5432/reservas_artes_marciales
+spring.datasource.username=reservas_app
+spring.datasource.password=${DB_PASSWORD}
+
+spring.jpa.properties.hibernate.default_schema=reservas
+spring.jpa.hibernate.ddl-auto=none
+spring.jpa.open-in-view=false
+
+spring.flyway.default-schema=reservas
+spring.flyway.schemas=reservas
+spring.flyway.create-schemas=false
+```
+
+La contraseña se obtiene de la variable de entorno `DB_PASSWORD`.
+
+Hibernate no crea ni modifica las tablas con esta configuración. Flyway aplica las migraciones pendientes sobre el esquema `reservas`, que debe existir antes del arranque.
+
+### Perfil de pruebas
+
+El archivo `backend/src/test/resources/application-test.properties` contiene:
+
+```properties
+spring.datasource.url=jdbc:h2:mem:reservas_test;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+spring.datasource.username=sa
+spring.datasource.password=
+
+spring.flyway.default-schema=reservas
+spring.flyway.schemas=reservas
+spring.flyway.create-schemas=true
+
+spring.jpa.properties.hibernate.default_schema=reservas
+spring.jpa.hibernate.ddl-auto=validate
+spring.jpa.open-in-view=false
+```
+
+Las pruebas que cargan Spring activan este perfil mediante `@ActiveProfiles("test")`.
+
+Flyway crea el esquema y aplica las migraciones en H2. Después, Hibernate valida que las tablas sean compatibles con las entidades.
+
+Esta base de datos es temporal y sus datos desaparecen al finalizar el proceso de pruebas.
+
+## Migraciones de la base de datos
+
+Las migraciones se encuentran en `backend/src/main/resources/db/migration`.
+
+| Archivo | Función |
+|---|---|
+| `V1__crear_tabla_disciplinas.sql` | Crea la tabla `reservas.disciplina`. |
+| `V2__insertar_disciplinas.sql` | Inserta las cinco disciplinas iniciales. |
+
+La tabla de disciplinas dispone de:
+
+- `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
+- `nombre`: texto obligatorio, único y con una longitud máxima de 100 caracteres.
+
+Flyway registra las migraciones aplicadas en `reservas.flyway_schema_history`. En los siguientes arranques comprueba el historial y aplica las migraciones pendientes.
+
+Las migraciones ya aplicadas deben conservarse. Los cambios posteriores en la estructura o los datos se añaden mediante nuevos archivos de migración.
+
 ## Ejecución local en Windows
+
+Antes de arrancar la aplicación, PostgreSQL debe estar en ejecución y la base de datos debe estar preparada.
 
 Desde la raíz del repositorio, abrir PowerShell y ejecutar:
 
 ```powershell
 cd backend
+
+$env:SPRING_PROFILES_ACTIVE = "local"
+$credenciales = Get-Credential -UserName "reservas_app" -Message "Introduce la contraseña de reservas_app"
+$env:DB_PASSWORD = $credenciales.GetNetworkCredential().Password
+Remove-Variable credenciales
+
 .\mvnw.cmd spring-boot:run
 ```
+
+En el cuadro de credenciales, introducir la contraseña del usuario `reservas_app`.
+
+Las variables definidas con `$env:` estarán disponibles para la aplicación que se arranque desde esa terminal.
 
 Cuando aparezca el mensaje `Started BackendApplication`, abrir esta dirección en el navegador:
 
@@ -100,6 +234,13 @@ La ruta raíz `/` no tiene una respuesta definida y devuelve HTTP 404.
 
 Para detener el servidor, pulsar **Ctrl + C** en la terminal. Si Windows solicita confirmar la finalización del trabajo por lotes, aceptar.
 
+Después de detenerlo, se pueden retirar las variables de esa terminal:
+
+```powershell
+Remove-Item Env:DB_PASSWORD
+Remove-Item Env:SPRING_PROFILES_ACTIVE
+```
+
 ## Consulta de disciplinas
 
 ### Listar todas las disciplinas
@@ -108,7 +249,7 @@ Con el servidor en ejecución, realizar una petición GET a:
 
 [Consultar disciplinas](http://localhost:8080/api/disciplinas)
 
-La respuesta esperada devuelve HTTP `200 OK`, con tipo de contenido `application/json`:
+La respuesta esperada con los datos iniciales devuelve HTTP `200 OK`, con tipo de contenido `application/json`:
 
 ```json
 [
@@ -125,7 +266,9 @@ Cada elemento contiene:
 - `id`: identificador numérico de la disciplina.
 - `nombre`: nombre de la disciplina.
 
-Los identificadores se asignan manualmente en el código. Actualmente, la consulta utiliza una lista fija de objetos `Disciplina`; todavía no utiliza PostgreSQL.
+La consulta obtiene los datos de PostgreSQL a través de `DisciplinaRepository` y los devuelve ordenados por `id`.
+
+Los identificadores iniciales se generan al ejecutar la migración de inserción sobre la tabla vacía.
 
 ### Consultar una disciplina por identificador
 
@@ -157,19 +300,39 @@ $respuesta.Headers["Content-Type"]
 $respuesta.Content
 ```
 
-Los resultados esperados son:
+Los resultados esperados con los datos iniciales son:
 
 - Estado HTTP: `200`.
 - Tipo de contenido: `application/json`.
-- Contenido: un array de cinco objetos con las propiedades `id` y `nombre`.
+- Contenido: un array de cinco objetos con las propiedades `id` y `nombre`, ordenados por identificador.
 
 Para comprobar las consultas individuales, utilizar los siguientes casos:
 
 | Petición | Resultado esperado |
 |---|---|
 | `GET /api/disciplinas/1` | HTTP `200`, con el objeto de Boxeo. |
-| `GET /api/disciplinas/3` | HTTP `200`, con el objeto de BJJ gi. |
+| `GET /api/disciplinas/5` | HTTP `200`, con el objeto de MMA. |
 | `GET /api/disciplinas/999` | HTTP `404`, sin cuerpo. |
+
+### Comprobación en PostgreSQL
+
+Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
+
+```sql
+SELECT id, nombre
+FROM reservas.disciplina
+ORDER BY id;
+```
+
+Para consultar el historial de migraciones:
+
+```sql
+SELECT version, description, success
+FROM reservas.flyway_schema_history
+ORDER BY installed_rank;
+```
+
+Las migraciones de las versiones `1` y `2` deben aparecer con `success = true`.
 
 ## Consulta de clases programadas
 
@@ -221,7 +384,7 @@ Cada objeto contiene:
 
 Las sesiones 101 y 102 corresponden a disciplinas distintas y comparten horario. La sesión 103 empieza cuando terminan las anteriores.
 
-Los datos son ficticios y sus fechas están fijadas en el código.
+Los datos son ficticios y sus fechas están fijadas en el código. Las sesiones todavía no se almacenan en PostgreSQL.
 
 La capacidad indica el aforo máximo; todavía no se gestionan reservas ni se calculan plazas disponibles.
 
@@ -250,7 +413,7 @@ La consulta permite seleccionar un intervalo de fechas. Todavía no aplica la re
 
 ## Pruebas
 
-Las clases de pruebas se encuentran en `backend/src/test/java`.
+Las clases de pruebas se encuentran en `backend/src/test/java`. La configuración del perfil `test` está en `backend/src/test/resources/application-test.properties`.
 
 Desde la carpeta `backend`, ejecutar:
 
@@ -264,11 +427,13 @@ Para eliminar los resultados compilados anteriores y ejecutar las pruebas desde 
 .\mvnw.cmd clean test
 ```
 
+Las pruebas que necesitan base de datos utilizan H2 en memoria. No requieren PostgreSQL ni la variable `DB_PASSWORD`.
+
 Actualmente se ejecutan ocho pruebas:
 
 | Clase | Comprobación |
 |---|---|
-| `BackendApplicationTests` | El contexto de Spring Boot carga correctamente. |
+| `BackendApplicationTests` | El contexto de Spring Boot carga correctamente con el perfil `test`. |
 | `DisciplinaServiceTests` | Buscar el identificador `5` devuelve la disciplina MMA con sus datos esperados. |
 | `DisciplinaServiceTests` | Buscar el identificador `999` devuelve un resultado vacío. |
 | `ClaseProgramadaTests` | Una sesión que empieza a las 19:45 termina a las 21:15, sin modificar su hora de inicio. |
@@ -277,6 +442,10 @@ Actualmente se ejecutan ocho pruebas:
 | `ClaseProgramadaServiceTests` | Devuelve una lista vacía cuando no hay sesiones en el intervalo. |
 | `ClaseProgramadaServiceTests` | Lanza `IllegalArgumentException` cuando la fecha inicial es posterior a la final. |
 
+`BackendApplicationTests` y `DisciplinaServiceTests` cargan el contexto de Spring Boot. Flyway aplica las dos migraciones sobre H2 y las consultas de disciplinas utilizan el repositorio JPA.
+
+`ClaseProgramadaTests` y `ClaseProgramadaServiceTests` se ejecutan directamente, sin arrancar Spring.
+
 La última ejecución comprobada terminó con:
 
 ```text
@@ -284,9 +453,11 @@ Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Las pruebas de los servicios y del modelo se ejecutan directamente, sin arrancar Spring. Todavía no se comprueban automáticamente los estados HTTP, la serialización JSON ni las reglas de reserva.
+Las pruebas con H2 no comprueban todas las particularidades de PostgreSQL. Las consultas de disciplinas se han verificado manualmente con PostgreSQL mediante los endpoints de listado, búsqueda de MMA y búsqueda de un identificador inexistente.
 
-## Importación en IntelliJ IDEA
+Todavía no se comprueban automáticamente los estados HTTP, la serialización JSON ni las reglas de reserva.
+
+## Importación y ejecución en IntelliJ IDEA
 
 Abrir la carpeta `backend` como proyecto Maven y esperar a que termine la importación de las dependencias.
 
@@ -294,9 +465,24 @@ En el entorno comprobado, la importación mediante Maven Wrapper produjo el erro
 
 **Settings → Build, Execution, Deployment → Build Tools → Maven → Maven home path → Bundled (Maven 3)**
 
-Después del cambio, ejecutar **Reload All Maven Projects** desde el panel Maven.
+Después del cambio, ejecutar **Reload All Maven Projects** desde el panel Maven. También debe recargarse Maven cuando se modifiquen las dependencias del archivo `pom.xml`.
 
 Este ajuste afecta a la integración de Maven con IntelliJ. El wrapper del proyecto, configurado con Maven 3.10.1, se ha utilizado correctamente desde PowerShell para compilar, ejecutar las pruebas y arrancar el servidor.
+
+Para ejecutar `BackendApplication` desde IntelliJ:
+
+1. Abrir **Run → Edit Configurations**.
+2. Seleccionar la configuración de `BackendApplication`.
+3. Añadir estas variables en **Environment variables**:
+
+| Nombre | Valor |
+|---|---|
+| `SPRING_PROFILES_ACTIVE` | `local` |
+| `DB_PASSWORD` | La contraseña del usuario PostgreSQL `reservas_app`. |
+
+Guardar la configuración y ejecutar `BackendApplication`.
+
+La contraseña debe mantenerse en la configuración local del entorno y no incluirse en archivos publicados en el repositorio.
 
 ## Documentación
 
