@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.disciplina;
 
 import jakarta.persistence.Entity;
 import jakarta.persistence.Table;

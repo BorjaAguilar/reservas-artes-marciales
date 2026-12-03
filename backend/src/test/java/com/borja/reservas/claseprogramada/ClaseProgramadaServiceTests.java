@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.claseprogramada;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

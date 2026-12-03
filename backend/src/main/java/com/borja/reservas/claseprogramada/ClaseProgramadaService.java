@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.claseprogramada;
 
 
 import org.springframework.data.domain.Sort;

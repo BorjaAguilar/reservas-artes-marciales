@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.disciplina;
 
 import org.junit.jupiter.api.Test;
 import java.util.Optional;
