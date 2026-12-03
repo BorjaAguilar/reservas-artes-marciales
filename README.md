@@ -37,8 +37,8 @@ El gimnasio será responsable de dar de alta a los usuarios.
 ### Implementadas
 
 - Java y Spring Boot para el servidor.
-- Spring Data JPA e Hibernate para consultar las disciplinas almacenadas en PostgreSQL.
-- PostgreSQL para la persistencia de disciplinas.
+- Spring Data JPA e Hibernate para consultar disciplinas y clases programadas.
+- PostgreSQL para la persistencia de disciplinas y sesiones.
 - Flyway para gestionar las migraciones de la base de datos.
 - H2 en memoria para las pruebas de integración.
 - Maven Wrapper para compilar, ejecutar pruebas y arrancar la aplicación.
@@ -60,21 +60,25 @@ El servidor Spring Boot dispone de cuatro rutas:
 | GET | `/api/disciplinas/{id}` | Consulta de una disciplina por su identificador. |
 | GET | `/api/clases` | Consulta de clases programadas, con filtro opcional por fechas. |
 
-Las disciplinas se almacenan en la tabla `reservas.disciplina` de PostgreSQL. La clase `Disciplina` está definida como entidad JPA y `DisciplinaRepository` proporciona las operaciones de consulta.
+Las disciplinas y las clases programadas se almacenan en las tablas `reservas.disciplina` y `reservas.clase_programada` de PostgreSQL.
 
-Los controladores atienden las peticiones HTTP y delegan las consultas en servicios, que reciben mediante inyección por constructor. El servicio de disciplinas utiliza el repositorio para acceder a la base de datos.
+Las clases `Disciplina` y `ClaseProgramada` están definidas como entidades JPA. Los repositorios `DisciplinaRepository` y `ClaseProgramadaRepository` proporcionan las operaciones de consulta.
 
-Las clases programadas continúan definidas en el código mediante una lista fija de objetos `ClaseProgramada`. Su persistencia está pendiente.
+Cada sesión contiene el identificador de su disciplina. Una clave foránea en la base de datos impide asociar una sesión a una disciplina inexistente.
 
-El modelo de clases programadas establece una capacidad de 30 plazas y calcula la hora de finalización sumando 90 minutos al inicio.
+Los controladores atienden las peticiones HTTP y delegan las consultas en servicios, que reciben mediante inyección por constructor. Los servicios utilizan los repositorios para acceder a la base de datos.
 
-El filtro de clases admite un intervalo de fechas con ambos extremos incluidos. Rechaza las peticiones con una sola fecha o con el intervalo invertido.
+El modelo de clases programadas establece una capacidad de 30 plazas y calcula la hora de finalización sumando 90 minutos al inicio. Estos valores no requieren columnas adicionales en la tabla.
 
-Existen ocho pruebas automatizadas. La carga del contexto y las consultas del servicio de disciplinas se comprueban con Spring Boot y H2. Las pruebas del modelo de clases programadas y del filtrado por fechas se ejecutan sin arrancar Spring.
+El listado de sesiones se ordena por fecha, hora de inicio e identificador, en orden ascendente.
 
-Las respuestas HTTP se han comprobado manualmente. Las consultas de disciplinas se han verificado también con PostgreSQL.
+El filtro de clases se realiza mediante una consulta al repositorio y admite un intervalo de fechas con ambos extremos incluidos. Se rechazan las peticiones con una sola fecha o con el intervalo invertido.
 
-Las reservas, la autenticación, la persistencia de clases programadas y la interfaz están pendientes de implementación.
+Existen ocho pruebas automatizadas. La carga del contexto y las consultas de ambos servicios se comprueban con Spring Boot y H2. Las dos pruebas del modelo de clases programadas se ejecutan sin arrancar Spring.
+
+Las consultas de disciplinas y clases programadas se han comprobado manualmente mediante los endpoints con PostgreSQL.
+
+Las reservas, la gestión de usuarios, la autenticación y la interfaz están pendientes de implementación.
 
 ## Requisitos de desarrollo
 
@@ -189,11 +193,24 @@ Las migraciones se encuentran en `backend/src/main/resources/db/migration`.
 |---|---|
 | `V1__crear_tabla_disciplinas.sql` | Crea la tabla `reservas.disciplina`. |
 | `V2__insertar_disciplinas.sql` | Inserta las cinco disciplinas iniciales. |
+| `V3__crear_tabla_clases_programadas.sql` | Crea la tabla `reservas.clase_programada` y su clave foránea hacia disciplinas. |
+| `V4__insertar_clases_programadas.sql` | Establece el siguiente identificador en `101` e inserta las tres sesiones de ejemplo. |
 
 La tabla de disciplinas dispone de:
 
 - `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
 - `nombre`: texto obligatorio, único y con una longitud máxima de 100 caracteres.
+
+La tabla de clases programadas dispone de:
+
+- `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
+- `disciplina_id`: identificador obligatorio de una disciplina existente.
+- `fecha`: fecha obligatoria de la sesión.
+- `hora_inicio`: hora obligatoria de inicio.
+
+La restricción `fk_clase_programada_disciplina` relaciona `disciplina_id` con `reservas.disciplina.id`.
+
+Los datos iniciales incluyen cinco disciplinas y tres sesiones ficticias del 23 de noviembre de 2026. Las sesiones reciben los identificadores `101`, `102` y `103`.
 
 Flyway registra las migraciones aplicadas en `reservas.flyway_schema_history`. En los siguientes arranques comprueba el historial y aplica las migraciones pendientes.
 
@@ -324,16 +341,6 @@ FROM reservas.disciplina
 ORDER BY id;
 ```
 
-Para consultar el historial de migraciones:
-
-```sql
-SELECT version, description, success
-FROM reservas.flyway_schema_history
-ORDER BY installed_rank;
-```
-
-Las migraciones de las versiones `1` y `2` deben aparecer con `success = true`.
-
 ## Consulta de clases programadas
 
 ### Listar todas las sesiones
@@ -342,7 +349,7 @@ Con el servidor en ejecución, realizar una petición GET sin parámetros a:
 
 [Consultar clases programadas](http://localhost:8080/api/clases)
 
-La respuesta esperada devuelve HTTP `200 OK`, con tipo de contenido `application/json`:
+La respuesta esperada con los datos iniciales devuelve HTTP `200 OK`, con tipo de contenido `application/json`:
 
 ```json
 [
@@ -382,9 +389,11 @@ Cada objeto contiene:
 - `capacidad`: aforo máximo de 30 plazas.
 - `horaFin`: hora calculada sumando 90 minutos al inicio.
 
+La consulta obtiene las sesiones de PostgreSQL mediante `ClaseProgramadaRepository`. Tanto el listado completo como el filtrado se ordenan por fecha, hora de inicio e identificador.
+
 Las sesiones 101 y 102 corresponden a disciplinas distintas y comparten horario. La sesión 103 empieza cuando terminan las anteriores.
 
-Los datos son ficticios y sus fechas están fijadas en el código. Las sesiones todavía no se almacenan en PostgreSQL.
+Los datos iniciales son ficticios y sus fechas están fijadas en la migración V4.
 
 La capacidad indica el aforo máximo; todavía no se gestionan reservas ni se calculan plazas disponibles.
 
@@ -394,11 +403,13 @@ La ruta `/api/clases` acepta los parámetros opcionales `desde` y `hasta`, con f
 
 Si se utiliza el filtro, deben proporcionarse ambas fechas. Los dos extremos del intervalo están incluidos y se permite que coincidan.
 
+El servicio comprueba que el intervalo sea válido y utiliza el método `findByFechaBetween` del repositorio para consultar las sesiones comprendidas entre ambas fechas.
+
 Ejemplo:
 
 [Consultar clases del 23 al 29 de noviembre](http://localhost:8080/api/clases?desde=2026-11-23&hasta=2026-11-29)
 
-| Parámetros | Resultado esperado |
+| Parámetros | Resultado esperado con los datos iniciales |
 |---|---|
 | Sin parámetros | HTTP `200` con todas las sesiones. |
 | `desde=2026-11-23&hasta=2026-11-23` | HTTP `200` con las tres sesiones de ese día. |
@@ -410,6 +421,43 @@ Ejemplo:
 Los ejemplos utilizan las sesiones ficticias fijadas para el 23 de noviembre de 2026.
 
 La consulta permite seleccionar un intervalo de fechas. Todavía no aplica la restricción de navegación hasta el final del mes actual.
+
+### Comprobación en PostgreSQL
+
+Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
+
+```sql
+SELECT id, disciplina_id, fecha, hora_inicio
+FROM reservas.clase_programada
+ORDER BY fecha, hora_inicio, id;
+```
+
+Con los datos iniciales deben aparecer las tres sesiones documentadas.
+
+Para consultar las sesiones junto con el nombre de su disciplina:
+
+```sql
+SELECT
+    c.id,
+    d.nombre AS disciplina,
+    c.fecha,
+    c.hora_inicio
+FROM reservas.clase_programada c
+JOIN reservas.disciplina d ON d.id = c.disciplina_id
+ORDER BY c.fecha, c.hora_inicio, c.id;
+```
+
+## Comprobación del historial de migraciones
+
+Desde el Query Tool de la base de datos `reservas_artes_marciales`, ejecutar:
+
+```sql
+SELECT version, description, success
+FROM reservas.flyway_schema_history
+ORDER BY installed_rank;
+```
+
+Las migraciones de las versiones `1`, `2`, `3` y `4` deben aparecer con `success = true`.
 
 ## Pruebas
 
@@ -442,9 +490,11 @@ Actualmente se ejecutan ocho pruebas:
 | `ClaseProgramadaServiceTests` | Devuelve una lista vacía cuando no hay sesiones en el intervalo. |
 | `ClaseProgramadaServiceTests` | Lanza `IllegalArgumentException` cuando la fecha inicial es posterior a la final. |
 
-`BackendApplicationTests` y `DisciplinaServiceTests` cargan el contexto de Spring Boot. Flyway aplica las dos migraciones sobre H2 y las consultas de disciplinas utilizan el repositorio JPA.
+`BackendApplicationTests`, `DisciplinaServiceTests` y `ClaseProgramadaServiceTests` cargan el contexto de Spring Boot con el perfil `test`.
 
-`ClaseProgramadaTests` y `ClaseProgramadaServiceTests` se ejecutan directamente, sin arrancar Spring.
+Flyway aplica las cuatro migraciones sobre H2. Las pruebas de consultas de ambos servicios utilizan los repositorios JPA y los datos iniciales de las migraciones.
+
+`ClaseProgramadaTests` comprueba el comportamiento del modelo directamente, sin arrancar Spring.
 
 La última ejecución comprobada terminó con:
 
@@ -453,7 +503,14 @@ Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
-Las pruebas con H2 no comprueban todas las particularidades de PostgreSQL. Las consultas de disciplinas se han verificado manualmente con PostgreSQL mediante los endpoints de listado, búsqueda de MMA y búsqueda de un identificador inexistente.
+Las pruebas con H2 no comprueban todas las particularidades de PostgreSQL.
+
+Con PostgreSQL se han comprobado manualmente:
+
+- El listado de disciplinas, la consulta de MMA y la respuesta HTTP `404` para un identificador inexistente.
+- El listado de clases programadas y el filtro de fechas con resultados.
+- La lista vacía para un intervalo sin sesiones.
+- La respuesta HTTP `400` para un intervalo invertido o una petición con una sola fecha.
 
 Todavía no se comprueban automáticamente los estados HTTP, la serialización JSON ni las reglas de reserva.
 
