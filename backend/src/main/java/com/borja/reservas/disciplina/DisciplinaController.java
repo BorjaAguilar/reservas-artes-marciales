@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.disciplina;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

@@ -1,4 +1,4 @@
-package com.borja.reservas;
+package com.borja.reservas.disciplina;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
