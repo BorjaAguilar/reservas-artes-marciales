@@ -37,8 +37,8 @@ El gimnasio será responsable de dar de alta a los usuarios.
 ### Implementadas
 
 - Java y Spring Boot para el servidor.
-- Spring Data JPA e Hibernate para consultar disciplinas y clases programadas.
-- PostgreSQL para la persistencia de disciplinas y sesiones.
+- Spring Data JPA e Hibernate para el acceso a los datos.
+- PostgreSQL para almacenar disciplinas, sesiones y la estructura de usuarios.
 - Flyway para gestionar las migraciones de la base de datos.
 - H2 en memoria para las pruebas de integración.
 - Maven Wrapper para compilar, ejecutar pruebas y arrancar la aplicación.
@@ -74,11 +74,27 @@ El listado de sesiones se ordena por fecha, hora de inicio e identificador, en o
 
 El filtro de clases se realiza mediante una consulta al repositorio y admite un intervalo de fechas con ambos extremos incluidos. Se rechazan las peticiones con una sola fecha o con el intervalo invertido.
 
-Existen ocho pruebas automatizadas. La carga del contexto y las consultas de ambos servicios se comprueban con Spring Boot y H2. Las dos pruebas del modelo de clases programadas se ejecutan sin arrancar Spring.
+También están implementadas la tabla `reservas.usuario`, la entidad `Usuario` y el repositorio `UsuarioRepository`. Permiten guardar usuarios, buscarlos por correo y comprobar si un correo está registrado. Estas operaciones se han probado con H2; todavía no se exponen mediante endpoints.
 
-Las consultas de disciplinas y clases programadas se han comprobado manualmente mediante los endpoints con PostgreSQL.
+Existen once pruebas automatizadas. La carga del contexto, las consultas de los servicios y las operaciones del repositorio de usuarios se comprueban con Spring Boot y H2. Las dos pruebas del modelo de clases programadas se ejecutan sin arrancar Spring.
 
-Las reservas, la gestión de usuarios, la autenticación y la interfaz están pendientes de implementación.
+Las consultas de disciplinas y clases programadas se han comprobado manualmente mediante los endpoints con PostgreSQL. La migración de usuarios también se ha aplicado y comprobado en PostgreSQL.
+
+Las reservas, el alta de usuarios desde la aplicación, la autenticación y la interfaz están pendientes de implementación.
+
+## Organización del código
+
+El código se agrupa por funcionalidad dentro de `com.borja.reservas`:
+
+| Paquete | Contenido |
+|---|---|
+| `disciplina` | Entidad, controlador, servicio y repositorio de disciplinas. |
+| `claseprogramada` | Entidad, controlador, servicio y repositorio de sesiones. |
+| `usuario` | Entidad y repositorio de usuarios. |
+
+`BackendApplication` y `SaludoController` permanecen en el paquete principal.
+
+Las pruebas siguen la misma organización por funcionalidad dentro de `backend/src/test/java`. `BackendApplicationTests` permanece en el paquete principal.
 
 ## Requisitos de desarrollo
 
@@ -101,12 +117,14 @@ La configuración local utiliza:
 | Servidor | `localhost` |
 | Puerto | `5432` |
 | Base de datos | `reservas_artes_marciales` |
-| Usuario de la aplicación | `reservas_app` |
+| Usuario de conexión de la aplicación | `reservas_app` |
 | Esquema | `reservas` |
+
+`reservas_app` es el usuario de PostgreSQL con el que se conecta el servidor. Los usuarios del gimnasio se almacenarán como filas de la tabla `reservas.usuario`.
 
 Estos pasos se realizan una sola vez en una instalación nueva.
 
-### Crear el usuario
+### Crear el usuario de conexión
 
 En pgAdmin, conectado como administrador:
 
@@ -195,6 +213,7 @@ Las migraciones se encuentran en `backend/src/main/resources/db/migration`.
 | `V2__insertar_disciplinas.sql` | Inserta las cinco disciplinas iniciales. |
 | `V3__crear_tabla_clases_programadas.sql` | Crea la tabla `reservas.clase_programada` y su clave foránea hacia disciplinas. |
 | `V4__insertar_clases_programadas.sql` | Establece el siguiente identificador en `101` e inserta las tres sesiones de ejemplo. |
+| `V5__crear_tabla_usuarios.sql` | Crea la tabla `reservas.usuario`, sin insertar usuarios iniciales. |
 
 La tabla de disciplinas dispone de:
 
@@ -209,6 +228,14 @@ La tabla de clases programadas dispone de:
 - `hora_inicio`: hora obligatoria de inicio.
 
 La restricción `fk_clase_programada_disciplina` relaciona `disciplina_id` con `reservas.disciplina.id`.
+
+La tabla de usuarios dispone de:
+
+- `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
+- `nombre`: texto obligatorio, con una longitud máxima de 100 caracteres.
+- `email`: texto obligatorio, único y con una longitud máxima de 254 caracteres.
+- `password_hash`: campo obligatorio de hasta 255 caracteres destinado al hash de la contraseña.
+- `activo`: indicador obligatorio, con valor predeterminado `true`.
 
 Los datos iniciales incluyen cinco disciplinas y tres sesiones ficticias del 23 de noviembre de 2026. Las sesiones reciben los identificadores `101`, `102` y `103`.
 
@@ -447,6 +474,37 @@ JOIN reservas.disciplina d ON d.id = c.disciplina_id
 ORDER BY c.fecha, c.hora_inicio, c.id;
 ```
 
+## Modelo y repositorio de usuarios
+
+La entidad `Usuario`, situada en el paquete `com.borja.reservas.usuario`, representa las filas de `reservas.usuario`.
+
+Su constructor público recibe el nombre, el correo y un hash de contraseña ya calculado. El identificador se genera en la base de datos y el atributo `activo` comienza en `true`.
+
+La entidad no calcula hashes ni implementa la comprobación de contraseñas.
+
+`UsuarioRepository` extiende `JpaRepository<Usuario, Long>` y dispone de las operaciones heredadas de persistencia y de estas consultas:
+
+| Método | Función |
+|---|---|
+| `findByEmail(String email)` | Busca un usuario por correo y devuelve un `Optional<Usuario>`. |
+| `existsByEmail(String email)` | Indica si existe un usuario con ese correo. |
+
+La restricción `UNIQUE` de la tabla garantiza que no se guarden valores de correo duplicados.
+
+Todavía no existen endpoints de usuarios, un servicio de alta ni un mecanismo de autenticación. La generación de hashes y el uso de `activo` para permitir o impedir el acceso se implementarán con esas funcionalidades.
+
+### Comprobación de la tabla en PostgreSQL
+
+Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
+
+```sql
+SELECT id, nombre, email, activo
+FROM reservas.usuario
+ORDER BY id;
+```
+
+La migración V5 crea la tabla sin insertar usuarios, por lo que una instalación nueva devuelve cero filas.
+
 ## Comprobación del historial de migraciones
 
 Desde el Query Tool de la base de datos `reservas_artes_marciales`, ejecutar:
@@ -457,7 +515,7 @@ FROM reservas.flyway_schema_history
 ORDER BY installed_rank;
 ```
 
-Las migraciones de las versiones `1`, `2`, `3` y `4` deben aparecer con `success = true`.
+Las migraciones de las versiones `1`, `2`, `3`, `4` y `5` deben aparecer con `success = true`.
 
 ## Pruebas
 
@@ -477,7 +535,7 @@ Para eliminar los resultados compilados anteriores y ejecutar las pruebas desde 
 
 Las pruebas que necesitan base de datos utilizan H2 en memoria. No requieren PostgreSQL ni la variable `DB_PASSWORD`.
 
-Actualmente se ejecutan ocho pruebas:
+Actualmente se ejecutan once pruebas:
 
 | Clase | Comprobación |
 |---|---|
@@ -489,17 +547,22 @@ Actualmente se ejecutan ocho pruebas:
 | `ClaseProgramadaServiceTests` | Incluye las tres sesiones cuando ambas fechas del intervalo coinciden con su día. |
 | `ClaseProgramadaServiceTests` | Devuelve una lista vacía cuando no hay sesiones en el intervalo. |
 | `ClaseProgramadaServiceTests` | Lanza `IllegalArgumentException` cuando la fecha inicial es posterior a la final. |
+| `UsuarioRepositoryTests` | Guarda un usuario, lo busca por correo y comprueba su identificador, nombre, correo y estado activo. |
+| `UsuarioRepositoryTests` | Devuelve un resultado vacío cuando el correo no existe. |
+| `UsuarioRepositoryTests` | Comprueba la existencia de un correo registrado y de otro sin registrar. |
 
-`BackendApplicationTests`, `DisciplinaServiceTests` y `ClaseProgramadaServiceTests` cargan el contexto de Spring Boot con el perfil `test`.
+`BackendApplicationTests`, `DisciplinaServiceTests`, `ClaseProgramadaServiceTests` y `UsuarioRepositoryTests` cargan el contexto de Spring Boot con el perfil `test`.
 
-Flyway aplica las cuatro migraciones sobre H2. Las pruebas de consultas de ambos servicios utilizan los repositorios JPA y los datos iniciales de las migraciones.
+Flyway aplica las cinco migraciones sobre H2. Las pruebas de consultas de los servicios utilizan los repositorios JPA y los datos iniciales de las migraciones.
+
+`UsuarioRepositoryTests` crea sus propios usuarios de prueba. Utiliza `@Transactional` para deshacer los cambios de cada prueba al terminar. El valor ficticio utilizado como hash sirve para comprobar el almacenamiento; no valida autenticación ni generación de hashes.
 
 `ClaseProgramadaTests` comprueba el comportamiento del modelo directamente, sin arrancar Spring.
 
 La última ejecución comprobada terminó con:
 
 ```text
-Tests run: 8, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -511,6 +574,7 @@ Con PostgreSQL se han comprobado manualmente:
 - El listado de clases programadas y el filtro de fechas con resultados.
 - La lista vacía para un intervalo sin sesiones.
 - La respuesta HTTP `400` para un intervalo invertido o una petición con una sola fecha.
+- La aplicación de la migración V5 y la existencia de la tabla de usuarios vacía.
 
 Todavía no se comprueban automáticamente los estados HTTP, la serialización JSON ni las reglas de reserva.
 
