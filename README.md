@@ -38,11 +38,14 @@ El gimnasio será responsable de dar de alta a los usuarios.
 
 - Java y Spring Boot para el servidor.
 - Spring Data JPA e Hibernate para el acceso a los datos.
-- PostgreSQL para almacenar disciplinas, sesiones y la estructura de usuarios.
+- PostgreSQL para almacenar disciplinas, sesiones y usuarios.
 - Flyway para gestionar las migraciones de la base de datos.
+- Spring Security para la autenticación del administrador, los permisos y la protección CSRF.
+- BCrypt para generar y comprobar hashes de contraseñas.
+- Jakarta Validation para validar las solicitudes de alta.
 - H2 en memoria para las pruebas de integración.
+- JUnit Jupiter, MockMvc y Spring Security Test para las pruebas automatizadas.
 - Maven Wrapper para compilar, ejecutar pruebas y arrancar la aplicación.
-- JUnit Jupiter para las pruebas automatizadas.
 - Git y GitHub para gestionar y publicar el historial del proyecto.
 
 ### Previstas
@@ -51,36 +54,34 @@ El gimnasio será responsable de dar de alta a los usuarios.
 
 ## Estado del proyecto
 
-El servidor Spring Boot dispone de cuatro rutas:
+El servidor dispone de las siguientes rutas:
 
-| Método | Ruta | Función |
-|---|---|---|
-| GET | `/api/saludo` | Comprobación inicial del servidor. |
-| GET | `/api/disciplinas` | Consulta de todas las disciplinas, ordenadas por identificador. |
-| GET | `/api/disciplinas/{id}` | Consulta de una disciplina por su identificador. |
-| GET | `/api/clases` | Consulta de clases programadas, con filtro opcional por fechas. |
+| Método | Ruta | Función | Acceso |
+|---|---|---|---|
+| GET | `/api/saludo` | Comprobación inicial del servidor. | Público. |
+| GET | `/api/disciplinas` | Consulta de todas las disciplinas. | Público. |
+| GET | `/api/disciplinas/{id}` | Consulta de una disciplina por identificador. | Público. |
+| GET | `/api/clases` | Consulta de sesiones, con filtro opcional por fechas. | Público. |
+| GET | `/api/csrf` | Obtención del token CSRF. | Administrador. |
+| POST | `/api/usuarios` | Alta de usuarios. | Administrador y token CSRF válido. |
 
-Las disciplinas y las clases programadas se almacenan en las tablas `reservas.disciplina` y `reservas.clase_programada` de PostgreSQL.
+Las disciplinas, las sesiones y los usuarios se representan mediante entidades JPA y se almacenan en PostgreSQL.
 
-Las clases `Disciplina` y `ClaseProgramada` están definidas como entidades JPA. Los repositorios `DisciplinaRepository` y `ClaseProgramadaRepository` proporcionan las operaciones de consulta.
+Los controladores atienden las peticiones HTTP y delegan las operaciones en servicios. Los servicios reciben sus dependencias mediante inyección por constructor y utilizan repositorios para acceder a los datos.
 
-Cada sesión contiene el identificador de su disciplina. Una clave foránea en la base de datos impide asociar una sesión a una disciplina inexistente.
-
-Los controladores atienden las peticiones HTTP y delegan las consultas en servicios, que reciben mediante inyección por constructor. Los servicios utilizan los repositorios para acceder a la base de datos.
+Cada sesión contiene el identificador de su disciplina. Una clave foránea impide asociar una sesión a una disciplina inexistente.
 
 El modelo de clases programadas establece una capacidad de 30 plazas y calcula la hora de finalización sumando 90 minutos al inicio. Estos valores no requieren columnas adicionales en la tabla.
 
-El listado de sesiones se ordena por fecha, hora de inicio e identificador, en orden ascendente.
+Las sesiones se consultan ordenadas por fecha, hora de inicio e identificador. El filtro por fechas se ejecuta en la base de datos e incluye ambos extremos del intervalo.
 
-El filtro de clases se realiza mediante una consulta al repositorio y admite un intervalo de fechas con ambos extremos incluidos. Se rechazan las peticiones con una sola fecha o con el intervalo invertido.
+El alta de usuarios valida los datos, normaliza el nombre y el correo, comprueba si el correo está registrado y genera el hash de la contraseña antes de guardar el usuario. La respuesta utiliza un DTO que no contiene contraseña ni hash.
 
-También están implementadas la tabla `reservas.usuario`, la entidad `Usuario` y el repositorio `UsuarioRepository`. Permiten guardar usuarios, buscarlos por correo y comprobar si un correo está registrado. Estas operaciones se han probado con H2; todavía no se exponen mediante endpoints.
+La autenticación actual permite acceder a una cuenta administradora configurada en memoria mediante variables de entorno. Los usuarios creados en PostgreSQL todavía no pueden iniciar sesión.
 
-Existen once pruebas automatizadas. La carga del contexto, las consultas de los servicios y las operaciones del repositorio de usuarios se comprueban con Spring Boot y H2. Las dos pruebas del modelo de clases programadas se ejecutan sin arrancar Spring.
+Existen 21 pruebas automatizadas. También se han comprobado manualmente las consultas y el alta protegida con PostgreSQL.
 
-Las consultas de disciplinas y clases programadas se han comprobado manualmente mediante los endpoints con PostgreSQL. La migración de usuarios también se ha aplicado y comprobado en PostgreSQL.
-
-Las reservas, el alta de usuarios desde la aplicación, la autenticación y la interfaz están pendientes de implementación.
+Las reservas, las cancelaciones, la autenticación de los usuarios del gimnasio y la interfaz están pendientes de implementación.
 
 ## Organización del código
 
@@ -90,7 +91,9 @@ El código se agrupa por funcionalidad dentro de `com.borja.reservas`:
 |---|---|
 | `disciplina` | Entidad, controlador, servicio y repositorio de disciplinas. |
 | `claseprogramada` | Entidad, controlador, servicio y repositorio de sesiones. |
-| `usuario` | Entidad y repositorio de usuarios. |
+| `usuario` | Entidad, repositorio, servicio, controlador, DTO y tratamiento de errores del alta. |
+| `seguridad` | Controlador para obtener el token CSRF. |
+| `config` | Configuración de BCrypt, reglas de seguridad y cuenta administradora. |
 
 `BackendApplication` y `SaludoController` permanecen en el paquete principal.
 
@@ -101,12 +104,12 @@ Las pruebas siguen la misma organización por funcionalidad dentro de `backend/s
 - JDK que permita compilar para Java 21. El entorno comprobado utiliza JDK 24.
 - PostgreSQL disponible para ejecutar la aplicación con el perfil `local`. El entorno comprobado utiliza PostgreSQL 18.7.
 - Conexión a Internet durante la primera ejecución para descargar Maven y las dependencias.
-- Puerto 8080 disponible para arrancar el servidor.
+- Puerto 8080 disponible para el servidor.
 - Puerto 5432 disponible para PostgreSQL, según la configuración local incluida.
 
 El repositorio incluye Maven Wrapper, por lo que no es necesario instalar Maven por separado.
 
-Las pruebas automatizadas utilizan H2 en memoria y no requieren una instancia de PostgreSQL.
+Las pruebas utilizan H2 y credenciales ficticias del perfil `test`. No necesitan PostgreSQL ni las credenciales locales.
 
 ## Preparación de PostgreSQL
 
@@ -117,10 +120,10 @@ La configuración local utiliza:
 | Servidor | `localhost` |
 | Puerto | `5432` |
 | Base de datos | `reservas_artes_marciales` |
-| Usuario de conexión de la aplicación | `reservas_app` |
+| Usuario de conexión | `reservas_app` |
 | Esquema | `reservas` |
 
-`reservas_app` es el usuario de PostgreSQL con el que se conecta el servidor. Los usuarios del gimnasio se almacenarán como filas de la tabla `reservas.usuario`.
+`reservas_app` es el usuario de PostgreSQL con el que se conecta el servidor. Los usuarios del gimnasio se almacenan como filas de `reservas.usuario`.
 
 Estos pasos se realizan una sola vez en una instalación nueva.
 
@@ -137,7 +140,7 @@ En pgAdmin, conectado como administrador:
 
 ### Crear la base de datos y el esquema
 
-Desde el Query Tool de la base de datos `postgres`, conectado como administrador, ejecutar:
+Desde el Query Tool de la base de datos `postgres`, ejecutar como administrador:
 
 ```sql
 CREATE DATABASE reservas_artes_marciales;
@@ -153,9 +156,11 @@ CREATE SCHEMA reservas AUTHORIZATION reservas_app;
 
 El usuario `reservas_app` será propietario del esquema y podrá crear los objetos necesarios para las migraciones.
 
-Las tablas y los datos iniciales se crean mediante Flyway al arrancar la aplicación.
+Flyway crea las tablas y los datos iniciales al arrancar la aplicación.
 
 ## Configuración por perfiles
+
+`application.properties` contiene la configuración común. Los archivos de cada perfil añaden la configuración del entorno correspondiente.
 
 ### Perfil local
 
@@ -173,11 +178,23 @@ spring.jpa.open-in-view=false
 spring.flyway.default-schema=reservas
 spring.flyway.schemas=reservas
 spring.flyway.create-schemas=false
+
+app.admin.username=${APP_ADMIN_USERNAME}
+app.admin.password=${APP_ADMIN_PASSWORD}
 ```
 
-La contraseña se obtiene de la variable de entorno `DB_PASSWORD`.
+Variables necesarias:
 
-Hibernate no crea ni modifica las tablas con esta configuración. Flyway aplica las migraciones pendientes sobre el esquema `reservas`, que debe existir antes del arranque.
+| Variable | Finalidad |
+|---|---|
+| `SPRING_PROFILES_ACTIVE` | Debe valer `local` para utilizar esta configuración. |
+| `DB_PASSWORD` | Contraseña de conexión de `reservas_app`. |
+| `APP_ADMIN_USERNAME` | Nombre elegido para el administrador de la aplicación. |
+| `APP_ADMIN_PASSWORD` | Contraseña elegida para esa cuenta administradora. |
+
+Las credenciales del administrador de la aplicación son independientes de las de PostgreSQL.
+
+Hibernate no crea ni modifica las tablas. Flyway aplica las migraciones pendientes sobre el esquema `reservas`, que debe existir antes del arranque.
 
 ### Perfil de pruebas
 
@@ -195,13 +212,16 @@ spring.flyway.create-schemas=true
 spring.jpa.properties.hibernate.default_schema=reservas
 spring.jpa.hibernate.ddl-auto=validate
 spring.jpa.open-in-view=false
+
+app.admin.username=admin-test
+app.admin.password=ClaveFicticiaSoloParaTests123!
 ```
 
 Las pruebas que cargan Spring activan este perfil mediante `@ActiveProfiles("test")`.
 
 Flyway crea el esquema y aplica las migraciones en H2. Después, Hibernate valida que las tablas sean compatibles con las entidades.
 
-Esta base de datos es temporal y sus datos desaparecen al finalizar el proceso de pruebas.
+La base de datos es temporal y desaparece al finalizar el proceso de pruebas. Las credenciales de este perfil son ficticias y se utilizan exclusivamente para las pruebas.
 
 ## Migraciones de la base de datos
 
@@ -209,18 +229,18 @@ Las migraciones se encuentran en `backend/src/main/resources/db/migration`.
 
 | Archivo | Función |
 |---|---|
-| `V1__crear_tabla_disciplinas.sql` | Crea la tabla `reservas.disciplina`. |
+| `V1__crear_tabla_disciplinas.sql` | Crea `reservas.disciplina`. |
 | `V2__insertar_disciplinas.sql` | Inserta las cinco disciplinas iniciales. |
-| `V3__crear_tabla_clases_programadas.sql` | Crea la tabla `reservas.clase_programada` y su clave foránea hacia disciplinas. |
-| `V4__insertar_clases_programadas.sql` | Establece el siguiente identificador en `101` e inserta las tres sesiones de ejemplo. |
-| `V5__crear_tabla_usuarios.sql` | Crea la tabla `reservas.usuario`, sin insertar usuarios iniciales. |
+| `V3__crear_tabla_clases_programadas.sql` | Crea `reservas.clase_programada` y su clave foránea hacia disciplinas. |
+| `V4__insertar_clases_programadas.sql` | Establece el siguiente identificador en `101` e inserta tres sesiones de ejemplo. |
+| `V5__crear_tabla_usuarios.sql` | Crea `reservas.usuario`, sin insertar usuarios iniciales. |
 
-La tabla de disciplinas dispone de:
+### Tabla de disciplinas
 
 - `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
 - `nombre`: texto obligatorio, único y con una longitud máxima de 100 caracteres.
 
-La tabla de clases programadas dispone de:
+### Tabla de clases programadas
 
 - `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
 - `disciplina_id`: identificador obligatorio de una disciplina existente.
@@ -229,19 +249,19 @@ La tabla de clases programadas dispone de:
 
 La restricción `fk_clase_programada_disciplina` relaciona `disciplina_id` con `reservas.disciplina.id`.
 
-La tabla de usuarios dispone de:
+### Tabla de usuarios
 
 - `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
 - `nombre`: texto obligatorio, con una longitud máxima de 100 caracteres.
 - `email`: texto obligatorio, único y con una longitud máxima de 254 caracteres.
-- `password_hash`: campo obligatorio de hasta 255 caracteres destinado al hash de la contraseña.
+- `password_hash`: campo obligatorio de hasta 255 caracteres para el hash de la contraseña.
 - `activo`: indicador obligatorio, con valor predeterminado `true`.
 
 Los datos iniciales incluyen cinco disciplinas y tres sesiones ficticias del 23 de noviembre de 2026. Las sesiones reciben los identificadores `101`, `102` y `103`.
 
 Flyway registra las migraciones aplicadas en `reservas.flyway_schema_history`. En los siguientes arranques comprueba el historial y aplica las migraciones pendientes.
 
-Las migraciones ya aplicadas deben conservarse. Los cambios posteriores en la estructura o los datos se añaden mediante nuevos archivos de migración.
+Las migraciones ya aplicadas deben conservarse. Los cambios posteriores se añaden mediante nuevos archivos de migración.
 
 ## Ejecución local en Windows
 
@@ -253,18 +273,24 @@ Desde la raíz del repositorio, abrir PowerShell y ejecutar:
 cd backend
 
 $env:SPRING_PROFILES_ACTIVE = "local"
-$credenciales = Get-Credential -UserName "reservas_app" -Message "Introduce la contraseña de reservas_app"
-$env:DB_PASSWORD = $credenciales.GetNetworkCredential().Password
-Remove-Variable credenciales
+
+$credencialesDb = Get-Credential -UserName "reservas_app" -Message "Introduce la contraseña de PostgreSQL"
+$env:DB_PASSWORD = $credencialesDb.GetNetworkCredential().Password
+Remove-Variable credencialesDb
+
+$credencialesAdmin = Get-Credential -Message "Introduce las credenciales elegidas para el administrador de la aplicación"
+$env:APP_ADMIN_USERNAME = $credencialesAdmin.UserName
+$env:APP_ADMIN_PASSWORD = $credencialesAdmin.GetNetworkCredential().Password
+Remove-Variable credencialesAdmin
 
 .\mvnw.cmd spring-boot:run
 ```
 
-En el cuadro de credenciales, introducir la contraseña del usuario `reservas_app`.
+La cuenta administradora se crea en memoria al arrancar. No es necesario crearla en pgAdmin.
 
 Las variables definidas con `$env:` estarán disponibles para la aplicación que se arranque desde esa terminal.
 
-Cuando aparezca el mensaje `Started BackendApplication`, abrir esta dirección en el navegador:
+Cuando aparezca `Started BackendApplication`, abrir:
 
 [Comprobar el servidor](http://localhost:8080/api/saludo)
 
@@ -274,16 +300,37 @@ La respuesta esperada es:
 Servidor de reservas de clases de artes marciales en funcionamiento
 ```
 
-La ruta raíz `/` no tiene una respuesta definida y devuelve HTTP 404.
+La raíz `/` no dispone de un endpoint propio. Las peticiones que no coinciden con las reglas de acceso configuradas se bloquean.
 
-Para detener el servidor, pulsar **Ctrl + C** en la terminal. Si Windows solicita confirmar la finalización del trabajo por lotes, aceptar.
+Para detener el servidor, pulsar **Ctrl + C**. Si Windows solicita confirmar la finalización del trabajo por lotes, aceptar.
 
-Después de detenerlo, se pueden retirar las variables de esa terminal:
+Después pueden retirarse las variables de esa terminal:
 
 ```powershell
 Remove-Item Env:DB_PASSWORD
+Remove-Item Env:APP_ADMIN_USERNAME
+Remove-Item Env:APP_ADMIN_PASSWORD
 Remove-Item Env:SPRING_PROFILES_ACTIVE
 ```
+
+## Seguridad y cuenta administradora
+
+`AdminConfig` registra una cuenta administradora mediante `InMemoryUserDetailsManager`. Su contraseña se codifica con el `PasswordEncoder` BCrypt definido en `PasswordConfig`.
+
+Esta cuenta:
+
+- Obtiene sus credenciales de la configuración del perfil activo.
+- Tiene el rol `ADMIN`.
+- Se crea de nuevo al arrancar la aplicación.
+- No se almacena como fila de `reservas.usuario`.
+
+`SecurityConfig` permite públicamente las consultas actuales, exige `ADMIN` para obtener el token y dar de alta usuarios, y bloquea las demás peticiones. También permite el procesamiento interno de errores mediante `DispatcherType.ERROR`.
+
+La autenticación del administrador utiliza HTTP Basic. Los ejemplos HTTP de este documento están destinados al desarrollo en `localhost`; un despliegue deberá utilizar HTTPS.
+
+La protección CSRF permanece activa. El alta necesita un token válido y la cookie de la sesión con la que se obtuvo.
+
+El inicio de sesión de los usuarios del gimnasio almacenados en PostgreSQL está pendiente.
 
 ## Consulta de disciplinas
 
@@ -305,24 +352,17 @@ La respuesta esperada con los datos iniciales devuelve HTTP `200 OK`, con tipo d
 ]
 ```
 
-Cada elemento contiene:
+Cada elemento contiene un identificador numérico `id` y un `nombre`.
 
-- `id`: identificador numérico de la disciplina.
-- `nombre`: nombre de la disciplina.
-
-La consulta obtiene los datos de PostgreSQL a través de `DisciplinaRepository` y los devuelve ordenados por `id`.
-
-Los identificadores iniciales se generan al ejecutar la migración de inserción sobre la tabla vacía.
+La consulta utiliza `DisciplinaRepository` y devuelve los datos ordenados por `id`. Los identificadores iniciales se generan al ejecutar la migración de inserción sobre la tabla vacía.
 
 ### Consultar una disciplina por identificador
 
-Realizar una petición GET a `/api/disciplinas/{id}`, sustituyendo `{id}` por el identificador deseado.
-
-Por ejemplo:
+Realizar una petición GET a `/api/disciplinas/{id}`.
 
 [Consultar Boxeo](http://localhost:8080/api/disciplinas/1)
 
-La respuesta esperada devuelve HTTP `200 OK`, con tipo de contenido `application/json`:
+La respuesta esperada devuelve HTTP `200 OK`:
 
 ```json
 {
@@ -331,11 +371,11 @@ La respuesta esperada devuelve HTTP `200 OK`, con tipo de contenido `application
 }
 ```
 
-Si el identificador numérico no corresponde a ninguna disciplina, como en `/api/disciplinas/999`, la respuesta devuelve HTTP `404 Not Found`, sin cuerpo.
+Si el identificador numérico no corresponde a ninguna disciplina, como en `/api/disciplinas/999`, devuelve HTTP `404 Not Found`, sin cuerpo.
 
-### Comprobación manual en PowerShell
+### Comprobación manual
 
-Con el servidor en ejecución, abrir otra terminal y ejecutar:
+En PowerShell:
 
 ```powershell
 $respuesta = Invoke-WebRequest -Uri "http://localhost:8080/api/disciplinas" -UseBasicParsing
@@ -344,23 +384,19 @@ $respuesta.Headers["Content-Type"]
 $respuesta.Content
 ```
 
-Los resultados esperados con los datos iniciales son:
+Resultados esperados:
 
-- Estado HTTP: `200`.
-- Tipo de contenido: `application/json`.
-- Contenido: un array de cinco objetos con las propiedades `id` y `nombre`, ordenados por identificador.
-
-Para comprobar las consultas individuales, utilizar los siguientes casos:
+- HTTP `200`.
+- Tipo de contenido `application/json`.
+- Array de cinco disciplinas ordenadas por identificador.
 
 | Petición | Resultado esperado |
 |---|---|
-| `GET /api/disciplinas/1` | HTTP `200`, con el objeto de Boxeo. |
-| `GET /api/disciplinas/5` | HTTP `200`, con el objeto de MMA. |
+| `GET /api/disciplinas/1` | HTTP `200`, con Boxeo. |
+| `GET /api/disciplinas/5` | HTTP `200`, con MMA. |
 | `GET /api/disciplinas/999` | HTTP `404`, sin cuerpo. |
 
-### Comprobación en PostgreSQL
-
-Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
+En el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`:
 
 ```sql
 SELECT id, nombre
@@ -371,8 +407,6 @@ ORDER BY id;
 ## Consulta de clases programadas
 
 ### Listar todas las sesiones
-
-Con el servidor en ejecución, realizar una petición GET sin parámetros a:
 
 [Consultar clases programadas](http://localhost:8080/api/clases)
 
@@ -410,48 +444,40 @@ La respuesta esperada con los datos iniciales devuelve HTTP `200 OK`, con tipo d
 Cada objeto contiene:
 
 - `id`: identificador de la sesión.
-- `disciplinaId`: identificador de la disciplina que se practica.
-- `fecha`: fecha de la sesión en formato `AAAA-MM-DD`.
+- `disciplinaId`: identificador de la disciplina.
+- `fecha`: día de la sesión, en formato `AAAA-MM-DD`.
 - `horaInicio`: hora de inicio.
 - `capacidad`: aforo máximo de 30 plazas.
 - `horaFin`: hora calculada sumando 90 minutos al inicio.
 
-La consulta obtiene las sesiones de PostgreSQL mediante `ClaseProgramadaRepository`. Tanto el listado completo como el filtrado se ordenan por fecha, hora de inicio e identificador.
+La consulta utiliza `ClaseProgramadaRepository`. Tanto el listado completo como el filtrado se ordenan por fecha, hora de inicio e identificador.
 
-Las sesiones 101 y 102 corresponden a disciplinas distintas y comparten horario. La sesión 103 empieza cuando terminan las anteriores.
+Las sesiones 101 y 102 comparten horario y corresponden a disciplinas distintas. La sesión 103 empieza cuando terminan las anteriores.
 
-Los datos iniciales son ficticios y sus fechas están fijadas en la migración V4.
-
-La capacidad indica el aforo máximo; todavía no se gestionan reservas ni se calculan plazas disponibles.
+Los datos iniciales son ficticios y sus fechas están fijadas en V4. Todavía no se gestionan reservas ni se calculan plazas disponibles.
 
 ### Filtrar por fechas
 
-La ruta `/api/clases` acepta los parámetros opcionales `desde` y `hasta`, con formato `AAAA-MM-DD`.
+`/api/clases` acepta los parámetros opcionales `desde` y `hasta`, con formato `AAAA-MM-DD`.
 
-Si se utiliza el filtro, deben proporcionarse ambas fechas. Los dos extremos del intervalo están incluidos y se permite que coincidan.
+Si se utiliza el filtro, deben proporcionarse ambas fechas. Ambos extremos están incluidos y se permite que coincidan.
 
-El servicio comprueba que el intervalo sea válido y utiliza el método `findByFechaBetween` del repositorio para consultar las sesiones comprendidas entre ambas fechas.
-
-Ejemplo:
+El servicio comprueba el intervalo y utiliza `findByFechaBetween` para consultar la base de datos.
 
 [Consultar clases del 23 al 29 de noviembre](http://localhost:8080/api/clases?desde=2026-11-23&hasta=2026-11-29)
 
 | Parámetros | Resultado esperado con los datos iniciales |
 |---|---|
-| Sin parámetros | HTTP `200` con todas las sesiones. |
-| `desde=2026-11-23&hasta=2026-11-23` | HTTP `200` con las tres sesiones de ese día. |
-| `desde=2026-11-24&hasta=2026-11-30` | HTTP `200` con una lista vacía: `[]`. |
+| Sin parámetros | HTTP `200`, con todas las sesiones. |
+| `desde=2026-11-23&hasta=2026-11-23` | HTTP `200`, con las tres sesiones. |
+| `desde=2026-11-24&hasta=2026-11-30` | HTTP `200`, con `[]`. |
 | Solo `desde` | HTTP `400`, sin cuerpo. |
 | Solo `hasta` | HTTP `400`, sin cuerpo. |
 | `desde` posterior a `hasta` | HTTP `400`, sin cuerpo. |
 
-Los ejemplos utilizan las sesiones ficticias fijadas para el 23 de noviembre de 2026.
-
-La consulta permite seleccionar un intervalo de fechas. Todavía no aplica la restricción de navegación hasta el final del mes actual.
+La restricción de navegación hasta el final del mes actual está pendiente.
 
 ### Comprobación en PostgreSQL
-
-Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
 
 ```sql
 SELECT id, disciplina_id, fecha, hora_inicio
@@ -459,9 +485,7 @@ FROM reservas.clase_programada
 ORDER BY fecha, hora_inicio, id;
 ```
 
-Con los datos iniciales deben aparecer las tres sesiones documentadas.
-
-Para consultar las sesiones junto con el nombre de su disciplina:
+Para incluir el nombre de la disciplina:
 
 ```sql
 SELECT
@@ -474,28 +498,153 @@ JOIN reservas.disciplina d ON d.id = c.disciplina_id
 ORDER BY c.fecha, c.hora_inicio, c.id;
 ```
 
-## Modelo y repositorio de usuarios
+## Alta de usuarios
 
-La entidad `Usuario`, situada en el paquete `com.borja.reservas.usuario`, representa las filas de `reservas.usuario`.
+### Modelo, servicio y DTO
 
-Su constructor público recibe el nombre, el correo y un hash de contraseña ya calculado. El identificador se genera en la base de datos y el atributo `activo` comienza en `true`.
-
-La entidad no calcula hashes ni implementa la comprobación de contraseñas.
-
-`UsuarioRepository` extiende `JpaRepository<Usuario, Long>` y dispone de las operaciones heredadas de persistencia y de estas consultas:
+`UsuarioRepository` extiende `JpaRepository<Usuario, Long>` e incluye:
 
 | Método | Función |
 |---|---|
-| `findByEmail(String email)` | Busca un usuario por correo y devuelve un `Optional<Usuario>`. |
-| `existsByEmail(String email)` | Indica si existe un usuario con ese correo. |
+| `findByEmail(String email)` | Busca un usuario y devuelve un `Optional<Usuario>`. |
+| `existsByEmail(String email)` | Comprueba si un correo está registrado. |
 
-La restricción `UNIQUE` de la tabla garantiza que no se guarden valores de correo duplicados.
+`UsuarioService.crearUsuario` realiza el alta dentro de una transacción:
 
-Todavía no existen endpoints de usuarios, un servicio de alta ni un mecanismo de autenticación. La generación de hashes y el uso de `activo` para permitir o impedir el acceso se implementarán con esas funcionalidades.
+1. Comprueba los campos obligatorios y las longitudes.
+2. Elimina espacios de los extremos del nombre y del correo.
+3. Convierte el correo a minúsculas.
+4. Comprueba si el correo normalizado está registrado.
+5. Genera el hash BCrypt de la contraseña.
+6. Guarda el usuario con estado activo.
 
-### Comprobación de la tabla en PostgreSQL
+La restricción `UNIQUE` de la tabla garantiza la unicidad del correo almacenado.
 
-Desde el Query Tool de pgAdmin, conectado a `reservas_artes_marciales`, ejecutar:
+`CrearUsuarioRequest` representa los datos de entrada y utiliza anotaciones de validación. `UsuarioResponse` contiene únicamente `id`, `nombre`, `email` y `activo`.
+
+La contraseña debe tener al menos 8 caracteres y no superar los 72 bytes en UTF-8. El servicio conserva su contenido exactamente como se recibe.
+
+### Petición y respuesta
+
+El alta se realiza mediante:
+
+```text
+POST /api/usuarios
+Content-Type: application/json
+```
+
+Ejemplo de cuerpo con datos ficticios:
+
+```json
+{
+  "nombre": "Usuario de prueba",
+  "email": "alta.prueba@example.com",
+  "password": "ClaveFicticia123!"
+}
+```
+
+La petición requiere credenciales de administrador, token CSRF y la cookie de sesión correspondiente.
+
+Si se crea correctamente, devuelve HTTP `201 Created`:
+
+```json
+{
+  "id": 1,
+  "nombre": "Usuario de prueba",
+  "email": "alta.prueba@example.com",
+  "activo": true
+}
+```
+
+El identificador depende de los registros creados previamente. La respuesta no contiene contraseña ni hash.
+
+### Errores del alta
+
+`UsuarioExceptionHandler` trata las excepciones del controlador de usuarios.
+
+| Situación | Respuesta |
+|---|---|
+| Correo ya detectado como registrado por el servicio | HTTP `409 Conflict`. |
+| Datos inválidos según el DTO o el servicio | HTTP `400 Bad Request`. |
+| Petición anónima con token CSRF válido | HTTP `401 Unauthorized`. |
+| Usuario autenticado sin rol `ADMIN`, con token válido | HTTP `403 Forbidden`. |
+| Token CSRF ausente o inválido | HTTP `403 Forbidden`. |
+
+Ejemplo de correo duplicado:
+
+```json
+{
+  "mensaje": "Ya existe un usuario con ese correo"
+}
+```
+
+Ejemplo de validación del DTO:
+
+```json
+{
+  "mensaje": "Revisa los campos obligatorios, el formato del correo y las longitudes"
+}
+```
+
+### Comprobación manual en PowerShell
+
+Con el servidor en ejecución, abrir otra ventana de PowerShell.
+
+Introducir las credenciales del administrador:
+
+```powershell
+$credencialesAdmin = Get-Credential -Message "Introduce las credenciales del administrador de la aplicación"
+
+$autorizacion = [Convert]::ToBase64String(
+    [Text.Encoding]::UTF8.GetBytes(
+        $credencialesAdmin.UserName + ":" +
+        $credencialesAdmin.GetNetworkCredential().Password
+    )
+)
+
+$cabecerasAdmin = @{
+    Authorization = "Basic $autorizacion"
+}
+```
+
+Obtener el token y guardar la sesión:
+
+```powershell
+$csrf = Invoke-RestMethod -Uri "http://localhost:8080/api/csrf" -Method Get -Headers $cabecerasAdmin -SessionVariable sesionAdmin
+```
+
+Preparar las cabeceras y los datos:
+
+```powershell
+$cabecerasAlta = @{
+    Authorization = $cabecerasAdmin.Authorization
+}
+
+$cabecerasAlta[$csrf.headerName] = $csrf.token
+
+$datosUsuario = @{
+    nombre = "Usuario de prueba"
+    email = "alta.prueba@example.com"
+    password = "ClaveFicticia123!"
+} | ConvertTo-Json
+```
+
+Enviar el alta:
+
+```powershell
+$respuestaAlta = Invoke-WebRequest -Uri "http://localhost:8080/api/usuarios" -Method Post -Headers $cabecerasAlta -WebSession $sesionAdmin -ContentType "application/json; charset=utf-8" -Body ([Text.Encoding]::UTF8.GetBytes($datosUsuario)) -UseBasicParsing
+
+$respuestaAlta.StatusCode
+$respuestaAlta.Content
+```
+
+El resultado esperado es HTTP `201` y los datos públicos del usuario. Esta petición inserta un usuario en PostgreSQL. Repetirla con el mismo correo devuelve HTTP `409`.
+
+Todos estos comandos deben ejecutarse en la misma ventana. Si se cierra PowerShell o se reinicia la aplicación, se debe obtener de nuevo el token y la sesión.
+
+Al probar la ausencia de CSRF, utilizar una sesión nueva y cabeceras que solo contengan la autorización. Una sesión reutilizada puede conservar cabeceras de peticiones anteriores.
+
+### Comprobación en PostgreSQL
 
 ```sql
 SELECT id, nombre, email, activo
@@ -503,11 +652,11 @@ FROM reservas.usuario
 ORDER BY id;
 ```
 
-La migración V5 crea la tabla sin insertar usuarios, por lo que una instalación nueva devuelve cero filas.
+V5 no inserta usuarios iniciales. Los usuarios aparecen al realizar altas desde la aplicación.
 
 ## Comprobación del historial de migraciones
 
-Desde el Query Tool de la base de datos `reservas_artes_marciales`, ejecutar:
+Desde el Query Tool de `reservas_artes_marciales`:
 
 ```sql
 SELECT version, description, success
@@ -515,95 +664,100 @@ FROM reservas.flyway_schema_history
 ORDER BY installed_rank;
 ```
 
-Las migraciones de las versiones `1`, `2`, `3`, `4` y `5` deben aparecer con `success = true`.
+Las versiones `1`, `2`, `3`, `4` y `5` deben aparecer con `success = true`.
 
 ## Pruebas
 
-Las clases de pruebas se encuentran en `backend/src/test/java`. La configuración del perfil `test` está en `backend/src/test/resources/application-test.properties`.
+Las pruebas se encuentran en `backend/src/test/java`. Su configuración está en `backend/src/test/resources/application-test.properties`.
 
-Desde la carpeta `backend`, ejecutar:
+Desde `backend`:
 
 ```powershell
 .\mvnw.cmd test
 ```
 
-Para eliminar los resultados compilados anteriores y ejecutar las pruebas desde una compilación limpia:
+Para ejecutar desde una compilación limpia:
 
 ```powershell
 .\mvnw.cmd clean test
 ```
 
-Las pruebas que necesitan base de datos utilizan H2 en memoria. No requieren PostgreSQL ni la variable `DB_PASSWORD`.
+El proyecto utiliza `spring-boot-starter-security-test` para integrar las pruebas de seguridad con MockMvc en Spring Boot 4.
 
-Actualmente se ejecutan once pruebas:
+Actualmente se ejecutan 21 pruebas:
 
-| Clase | Comprobación |
-|---|---|
-| `BackendApplicationTests` | El contexto de Spring Boot carga correctamente con el perfil `test`. |
-| `DisciplinaServiceTests` | Buscar el identificador `5` devuelve la disciplina MMA con sus datos esperados. |
-| `DisciplinaServiceTests` | Buscar el identificador `999` devuelve un resultado vacío. |
-| `ClaseProgramadaTests` | Una sesión que empieza a las 19:45 termina a las 21:15, sin modificar su hora de inicio. |
-| `ClaseProgramadaTests` | La capacidad de una sesión es de 30 plazas. |
-| `ClaseProgramadaServiceTests` | Incluye las tres sesiones cuando ambas fechas del intervalo coinciden con su día. |
-| `ClaseProgramadaServiceTests` | Devuelve una lista vacía cuando no hay sesiones en el intervalo. |
-| `ClaseProgramadaServiceTests` | Lanza `IllegalArgumentException` cuando la fecha inicial es posterior a la final. |
-| `UsuarioRepositoryTests` | Guarda un usuario, lo busca por correo y comprueba su identificador, nombre, correo y estado activo. |
-| `UsuarioRepositoryTests` | Devuelve un resultado vacío cuando el correo no existe. |
-| `UsuarioRepositoryTests` | Comprueba la existencia de un correo registrado y de otro sin registrar. |
+| Clase | Número | Comprobaciones |
+|---|---:|---|
+| `BackendApplicationTests` | 1 | Carga del contexto con el perfil `test`. |
+| `DisciplinaServiceTests` | 2 | Búsqueda de MMA por identificador y resultado vacío para un identificador inexistente. |
+| `ClaseProgramadaTests` | 2 | Duración de 90 minutos sin alterar el inicio y capacidad de 30 plazas. |
+| `ClaseProgramadaServiceTests` | 3 | Intervalo inclusivo, intervalo sin sesiones e intervalo invertido. |
+| `UsuarioRepositoryTests` | 3 | Persistencia, búsqueda por correo y comprobación de existencia. |
+| `UsuarioServiceTests` | 4 | Normalización y hash BCrypt, correo duplicado, contraseña corta y contraseña superior a 72 bytes. |
+| `UsuarioControllerTests` | 6 | Alta válida, ausencia de CSRF, rol insuficiente, correo inválido, correo duplicado y falta de autenticación. |
 
-`BackendApplicationTests`, `DisciplinaServiceTests`, `ClaseProgramadaServiceTests` y `UsuarioRepositoryTests` cargan el contexto de Spring Boot con el perfil `test`.
+Flyway aplica las cinco migraciones sobre H2. Las pruebas de persistencia utilizan los repositorios JPA.
 
-Flyway aplica las cinco migraciones sobre H2. Las pruebas de consultas de los servicios utilizan los repositorios JPA y los datos iniciales de las migraciones.
+Las pruebas de usuarios crean sus propios datos y utilizan `@Transactional` para deshacer los cambios al terminar. Las contraseñas son ficticias.
 
-`UsuarioRepositoryTests` crea sus propios usuarios de prueba. Utiliza `@Transactional` para deshacer los cambios de cada prueba al terminar. El valor ficticio utilizado como hash sirve para comprobar el almacenamiento; no valida autenticación ni generación de hashes.
+`UsuarioControllerTests` utiliza MockMvc para comprobar estados HTTP y contenido JSON. `@WithMockUser` simula usuarios para las pruebas de permisos; no verifica sus contraseñas. Las peticiones que requieren un token válido utilizan `.with(csrf())`.
 
-`ClaseProgramadaTests` comprueba el comportamiento del modelo directamente, sin arrancar Spring.
+Las pruebas del servicio verifican que el hash almacenado es diferente de la contraseña original, que acepta la contraseña correcta y que rechaza otra distinta.
+
+`ClaseProgramadaTests` comprueba el modelo directamente, sin arrancar Spring.
 
 La última ejecución comprobada terminó con:
 
 ```text
-Tests run: 11, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 21, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
 Las pruebas con H2 no comprueban todas las particularidades de PostgreSQL.
 
-Con PostgreSQL se han comprobado manualmente:
+También se ha comprobado manualmente con PostgreSQL:
 
-- El listado de disciplinas, la consulta de MMA y la respuesta HTTP `404` para un identificador inexistente.
-- El listado de clases programadas y el filtro de fechas con resultados.
-- La lista vacía para un intervalo sin sesiones.
-- La respuesta HTTP `400` para un intervalo invertido o una petición con una sola fecha.
-- La aplicación de la migración V5 y la existencia de la tabla de usuarios vacía.
+- Las consultas de disciplinas y sesiones.
+- El filtrado de fechas y sus respuestas para intervalos vacíos o inválidos.
+- La obtención del token CSRF como administrador.
+- El alta de un usuario con HTTP `201`, sin contraseña ni hash en la respuesta.
+- El correo duplicado con HTTP `409`.
+- El correo inválido con HTTP `400`.
+- La solicitud de token sin credenciales con HTTP `401`.
+- El alta sin token CSRF con HTTP `403`.
 
-Todavía no se comprueban automáticamente los estados HTTP, la serialización JSON ni las reglas de reserva.
+Las reglas de reserva todavía no están implementadas ni se comprueban mediante pruebas.
 
 ## Importación y ejecución en IntelliJ IDEA
 
-Abrir la carpeta `backend` como proyecto Maven y esperar a que termine la importación de las dependencias.
+Abrir `backend` como proyecto Maven y esperar a que termine la importación.
 
 En el entorno comprobado, la importación mediante Maven Wrapper produjo el error `No implementation for ArtifactHandlerManager was bound`. Se resolvió seleccionando:
 
 **Settings → Build, Execution, Deployment → Build Tools → Maven → Maven home path → Bundled (Maven 3)**
 
-Después del cambio, ejecutar **Reload All Maven Projects** desde el panel Maven. También debe recargarse Maven cuando se modifiquen las dependencias del archivo `pom.xml`.
+Después, ejecutar **Reload All Maven Projects** desde el panel Maven. También debe recargarse Maven al modificar las dependencias de `pom.xml`.
 
-Este ajuste afecta a la integración de Maven con IntelliJ. El wrapper del proyecto, configurado con Maven 3.10.1, se ha utilizado correctamente desde PowerShell para compilar, ejecutar las pruebas y arrancar el servidor.
+Este ajuste afecta a la integración con IntelliJ. El wrapper del proyecto, configurado con Maven 3.10.1, se ha utilizado desde PowerShell para compilar, ejecutar pruebas y arrancar el servidor.
 
-Para ejecutar `BackendApplication` desde IntelliJ:
+Para ejecutar desde IntelliJ:
 
 1. Abrir **Run → Edit Configurations**.
-2. Seleccionar la configuración de `BackendApplication`.
+2. Seleccionar `BackendApplication`.
 3. Añadir estas variables en **Environment variables**:
 
 | Nombre | Valor |
 |---|---|
 | `SPRING_PROFILES_ACTIVE` | `local` |
-| `DB_PASSWORD` | La contraseña del usuario PostgreSQL `reservas_app`. |
+| `DB_PASSWORD` | Contraseña de `reservas_app`. |
+| `APP_ADMIN_USERNAME` | Nombre elegido para el administrador de la aplicación. |
+| `APP_ADMIN_PASSWORD` | Contraseña elegida para esa cuenta. |
 
 Guardar la configuración y ejecutar `BackendApplication`.
 
-La contraseña debe mantenerse en la configuración local del entorno y no incluirse en archivos publicados en el repositorio.
+La consola debe indicar que el perfil `local` está activo. Los cambios de variables de entorno requieren reiniciar la aplicación.
+
+Las credenciales reales deben mantenerse en el entorno local y fuera de los archivos publicados. Mantener desmarcada la opción **Store as project file** en la configuración de ejecución.
 
 ## Documentación
 
