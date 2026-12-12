@@ -50,4 +50,8 @@ public class Usuario {
         return activo;
     }
 
+    String getPasswordHash(){
+        return passwordHash;
+    }
+
 }
