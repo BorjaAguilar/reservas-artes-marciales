@@ -4,7 +4,7 @@
 
 Aplicación web en desarrollo para gestionar las reservas de clases de un gimnasio de artes marciales y deportes de combate.
 
-Los usuarios podrán iniciar sesión, consultar las clases en un calendario semanal y reservar plazas. El calendario permitirá consultar las semanas hasta el último día del mes actual.
+Los usuarios podrán consultar las clases en un calendario semanal y reservar plazas después de autenticarse. El calendario permitirá consultar las semanas hasta el último día del mes actual.
 
 Antes de guardar una reserva, la aplicación pedirá confirmación al usuario. Después mostrará si la reserva se ha realizado correctamente.
 
@@ -22,7 +22,7 @@ El gimnasio será responsable de dar de alta a los usuarios.
 
 - Cada clase tendrá una capacidad máxima de 30 usuarios.
 - Todas las clases tendrán una duración de 90 minutos.
-- Será necesario iniciar sesión para realizar una reserva.
+- Será necesario autenticarse para realizar una reserva.
 - Podrá haber clases de distintas disciplinas al mismo tiempo.
 - Un usuario podrá reservar varias clases el mismo día, siempre que sus horarios no se solapen.
 - Una clase podrá empezar justo cuando termine otra que el usuario tenga reservada.
@@ -40,7 +40,7 @@ El gimnasio será responsable de dar de alta a los usuarios.
 - Spring Data JPA e Hibernate para el acceso a los datos.
 - PostgreSQL para almacenar disciplinas, sesiones y usuarios.
 - Flyway para gestionar las migraciones de la base de datos.
-- Spring Security para la autenticación del administrador, los permisos y la protección CSRF.
+- Spring Security para la autenticación, los permisos y la protección CSRF.
 - BCrypt para generar y comprobar hashes de contraseñas.
 - Jakarta Validation para validar las solicitudes de alta.
 - H2 en memoria para las pruebas de integración.
@@ -62,7 +62,8 @@ El servidor dispone de las siguientes rutas:
 | GET | `/api/disciplinas` | Consulta de todas las disciplinas. | Público. |
 | GET | `/api/disciplinas/{id}` | Consulta de una disciplina por identificador. | Público. |
 | GET | `/api/clases` | Consulta de sesiones, con filtro opcional por fechas. | Público. |
-| GET | `/api/csrf` | Obtención del token CSRF. | Administrador. |
+| GET | `/api/auth/me` | Consulta de la identidad y los permisos de la petición. | Usuario autenticado o administrador. |
+| GET | `/api/csrf` | Obtención del token CSRF. | Usuario autenticado o administrador. |
 | POST | `/api/usuarios` | Alta de usuarios. | Administrador y token CSRF válido. |
 
 Las disciplinas, las sesiones y los usuarios se representan mediante entidades JPA y se almacenan en PostgreSQL.
@@ -77,11 +78,16 @@ Las sesiones se consultan ordenadas por fecha, hora de inicio e identificador. E
 
 El alta de usuarios valida los datos, normaliza el nombre y el correo, comprueba si el correo está registrado y genera el hash de la contraseña antes de guardar el usuario. La respuesta utiliza un DTO que no contiene contraseña ni hash.
 
-La autenticación actual permite acceder a una cuenta administradora configurada en memoria mediante variables de entorno. Los usuarios creados en PostgreSQL todavía no pueden iniciar sesión.
+La autenticación utiliza HTTP Basic y admite dos tipos de cuenta:
 
-Existen 21 pruebas automatizadas. También se han comprobado manualmente las consultas y el alta protegida con PostgreSQL.
+- Una cuenta administradora configurada en memoria mediante variables de entorno, con rol `ADMIN`.
+- Usuarios del gimnasio almacenados en PostgreSQL, identificados por su correo y con rol `USER`.
 
-Las reservas, las cancelaciones, la autenticación de los usuarios del gimnasio y la interfaz están pendientes de implementación.
+Spring Security comprueba las contraseñas mediante BCrypt. Las cuentas de usuarios con `activo = false` se rechazan durante la autenticación.
+
+Existen 28 pruebas automatizadas. También se han comprobado manualmente las consultas, el alta protegida y la autenticación de un usuario con PostgreSQL.
+
+Las reservas, las cancelaciones, la interfaz y el calendario semanal están pendientes de implementación.
 
 ## Organización del código
 
@@ -91,9 +97,9 @@ El código se agrupa por funcionalidad dentro de `com.borja.reservas`:
 |---|---|
 | `disciplina` | Entidad, controlador, servicio y repositorio de disciplinas. |
 | `claseprogramada` | Entidad, controlador, servicio y repositorio de sesiones. |
-| `usuario` | Entidad, repositorio, servicio, controlador, DTO y tratamiento de errores del alta. |
-| `seguridad` | Controlador para obtener el token CSRF. |
-| `config` | Configuración de BCrypt, reglas de seguridad y cuenta administradora. |
+| `usuario` | Entidad, repositorio, servicios de alta y autenticación, controlador, DTO y tratamiento de errores del alta. |
+| `seguridad` | Controladores de identidad y CSRF, y DTO de identidad autenticada. |
+| `config` | Configuración de BCrypt, reglas de seguridad y búsqueda de cuentas para la autenticación. |
 
 `BackendApplication` y `SaludoController` permanecen en el paquete principal.
 
@@ -313,24 +319,116 @@ Remove-Item Env:APP_ADMIN_PASSWORD
 Remove-Item Env:SPRING_PROFILES_ACTIVE
 ```
 
-## Seguridad y cuenta administradora
+## Seguridad y autenticación
 
-`AdminConfig` registra una cuenta administradora mediante `InMemoryUserDetailsManager`. Su contraseña se codifica con el `PasswordEncoder` BCrypt definido en `PasswordConfig`.
+### Búsqueda de cuentas
 
-Esta cuenta:
+`AdminConfig` registra un único `UserDetailsService` que resuelve las cuentas de esta forma:
+
+1. Comprueba si el identificador corresponde a la cuenta administradora en memoria.
+2. Si no corresponde, delega la búsqueda por correo en `UsuarioAutenticacionService`.
+
+La cuenta administradora:
 
 - Obtiene sus credenciales de la configuración del perfil activo.
 - Tiene el rol `ADMIN`.
 - Se crea de nuevo al arrancar la aplicación.
 - No se almacena como fila de `reservas.usuario`.
 
-`SecurityConfig` permite públicamente las consultas actuales, exige `ADMIN` para obtener el token y dar de alta usuarios, y bloquea las demás peticiones. También permite el procesamiento interno de errores mediante `DispatcherType.ERROR`.
+Para los usuarios del gimnasio, `UsuarioAutenticacionService` normaliza el correo, consulta `UsuarioRepository` y construye un `UserDetails` con el hash guardado, el rol `USER` y el estado de la cuenta.
 
-La autenticación del administrador utiliza HTTP Basic. Los ejemplos HTTP de este documento están destinados al desarrollo en `localhost`; un despliegue deberá utilizar HTTPS.
+Spring Security comprueba la contraseña mediante el `PasswordEncoder` BCrypt definido en `PasswordConfig`. Un usuario inactivo se rechaza durante la autenticación.
 
-La protección CSRF permanece activa. El alta necesita un token válido y la cookie de la sesión con la que se obtuvo.
+### Acceso a las rutas
 
-El inicio de sesión de los usuarios del gimnasio almacenados en PostgreSQL está pendiente.
+`SecurityConfig` establece estas reglas:
+
+- Las consultas de saludo, disciplinas y sesiones son públicas.
+- `/api/auth/me` y `/api/csrf` requieren autenticación.
+- El alta de usuarios requiere el rol `ADMIN`.
+- Las demás peticiones se bloquean.
+- El procesamiento interno de errores se permite mediante `DispatcherType.ERROR`.
+
+La autenticación utiliza HTTP Basic. Los ejemplos HTTP de este documento están destinados al desarrollo en `localhost`; un despliegue deberá utilizar HTTPS.
+
+La protección CSRF permanece activa. Las peticiones de alta necesitan un token válido y la cookie de la sesión con la que se obtuvo.
+
+### Consultar la identidad autenticada
+
+La ruta:
+
+```text
+GET /api/auth/me
+```
+
+devuelve HTTP `200` con el identificador y las autoridades del usuario autenticado.
+
+Ejemplo de un usuario del gimnasio:
+
+```json
+{
+  "identificador": "alta.prueba@example.com",
+  "permisos": [
+    "ROLE_USER",
+    "FACTOR_PASSWORD"
+  ]
+}
+```
+
+`ROLE_USER` identifica el rol del usuario. `FACTOR_PASSWORD` indica que se ha autenticado mediante contraseña y lo incorpora Spring Security.
+
+La respuesta del administrador incluye `ROLE_ADMIN`. La lista de autoridades no debe interpretarse por su posición.
+
+El DTO `UsuarioAutenticadoResponse` no incluye contraseña ni hash.
+
+Una petición sin credenciales a esta ruta devuelve HTTP `401 Unauthorized`. Las credenciales incorrectas también se rechazan.
+
+Esta ruta consulta la identidad de la petición. La interfaz de inicio de sesión sigue pendiente.
+
+### Comprobación manual de la autenticación
+
+Es necesario disponer de un usuario activo creado previamente mediante el alta.
+
+En otra ventana de PowerShell:
+
+```powershell
+$credencialesUsuario = Get-Credential -Message "Introduce el correo y la contraseña de un usuario del gimnasio"
+
+$autorizacionUsuario = [Convert]::ToBase64String(
+    [Text.Encoding]::UTF8.GetBytes(
+        $credencialesUsuario.UserName + ":" +
+        $credencialesUsuario.GetNetworkCredential().Password
+    )
+)
+
+$cabecerasUsuario = @{
+    Authorization = "Basic $autorizacionUsuario"
+}
+
+$identidad = Invoke-RestMethod -Uri "http://localhost:8080/api/auth/me" -Method Get -Headers $cabecerasUsuario
+
+$identidad | ConvertTo-Json
+```
+
+El resultado debe mostrar el correo del usuario y `ROLE_USER` entre sus autoridades.
+
+Para obtener su token CSRF y conservar la sesión:
+
+```powershell
+$csrfUsuario = Invoke-RestMethod -Uri "http://localhost:8080/api/csrf" -Method Get -Headers $cabecerasUsuario -SessionVariable sesionUsuario
+
+$csrfUsuario.headerName
+[string]::IsNullOrWhiteSpace($csrfUsuario.token)
+```
+
+El resultado esperado es:
+
+```text
+X-CSRF-TOKEN
+False
+```
+
+El usuario puede obtener su token, pero sigue sin tener permiso para dar de alta a otras personas. Un intento de alta con sus credenciales y un token válido devuelve HTTP `403 Forbidden`.
 
 ## Consulta de disciplinas
 
@@ -558,6 +656,8 @@ Si se crea correctamente, devuelve HTTP `201 Created`:
 
 El identificador depende de los registros creados previamente. La respuesta no contiene contraseña ni hash.
 
+El usuario creado puede autenticarse por correo y contraseña mientras esté activo.
+
 ### Errores del alta
 
 `UsuarioExceptionHandler` trata las excepciones del controlador de usuarios.
@@ -684,7 +784,7 @@ Para ejecutar desde una compilación limpia:
 
 El proyecto utiliza `spring-boot-starter-security-test` para integrar las pruebas de seguridad con MockMvc en Spring Boot 4.
 
-Actualmente se ejecutan 21 pruebas:
+Actualmente se ejecutan 28 pruebas:
 
 | Clase | Número | Comprobaciones |
 |---|---:|---|
@@ -695,6 +795,8 @@ Actualmente se ejecutan 21 pruebas:
 | `UsuarioRepositoryTests` | 3 | Persistencia, búsqueda por correo y comprobación de existencia. |
 | `UsuarioServiceTests` | 4 | Normalización y hash BCrypt, correo duplicado, contraseña corta y contraseña superior a 72 bytes. |
 | `UsuarioControllerTests` | 6 | Alta válida, ausencia de CSRF, rol insuficiente, correo inválido, correo duplicado y falta de autenticación. |
+| `UsuarioAutenticacionTests` | 3 | Autenticación de un usuario activo, rechazo de contraseña incorrecta y rechazo de usuario inactivo. |
+| `AutenticacionControllerTests` | 4 | Identidad del usuario mediante HTTP Basic, contraseña incorrecta, ausencia de credenciales y acceso del administrador. |
 
 Flyway aplica las cinco migraciones sobre H2. Las pruebas de persistencia utilizan los repositorios JPA.
 
@@ -702,14 +804,18 @@ Las pruebas de usuarios crean sus propios datos y utilizan `@Transactional` para
 
 `UsuarioControllerTests` utiliza MockMvc para comprobar estados HTTP y contenido JSON. `@WithMockUser` simula usuarios para las pruebas de permisos; no verifica sus contraseñas. Las peticiones que requieren un token válido utilizan `.with(csrf())`.
 
-Las pruebas del servicio verifican que el hash almacenado es diferente de la contraseña original, que acepta la contraseña correcta y que rechaza otra distinta.
+Las pruebas del servicio de alta verifican que el hash almacenado es diferente de la contraseña original, que acepta la contraseña correcta y que rechaza otra distinta.
+
+`UsuarioAutenticacionTests` utiliza el `AuthenticationManager` real para comprobar credenciales y estado de cuenta.
+
+`AutenticacionControllerTests` envía credenciales mediante `.with(httpBasic(...))`, sin simular el usuario con `@WithMockUser`, y comprueba la identidad devuelta por el endpoint.
 
 `ClaseProgramadaTests` comprueba el modelo directamente, sin arrancar Spring.
 
 La última ejecución comprobada terminó con:
 
 ```text
-Tests run: 21, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 28, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -725,6 +831,9 @@ También se ha comprobado manualmente con PostgreSQL:
 - El correo inválido con HTTP `400`.
 - La solicitud de token sin credenciales con HTTP `401`.
 - El alta sin token CSRF con HTTP `403`.
+- La autenticación de un usuario del gimnasio y la consulta de su identidad con `ROLE_USER`.
+- La obtención de un token CSRF por ese usuario.
+- El rechazo con HTTP `403` de su intento de dar de alta a otra persona, aun utilizando credenciales y token válidos.
 
 Las reglas de reserva todavía no están implementadas ni se comprueban mediante pruebas.
 

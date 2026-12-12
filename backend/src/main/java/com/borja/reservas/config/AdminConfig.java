@@ -1,5 +1,6 @@
 package com.borja.reservas.config;
 
+import com.borja.reservas.usuario.UsuarioAutenticacionService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -14,6 +15,7 @@ public class AdminConfig {
     @Bean
     public UserDetailsService userDetailsService(
             PasswordEncoder passwordEncoder,
+            UsuarioAutenticacionService usuarioAutenticacionService,
             @Value("${app.admin.username}") String username,
             @Value("${app.admin.password}") String password
     ) {
@@ -22,7 +24,15 @@ public class AdminConfig {
                 .roles("ADMIN")
                 .build();
 
-        return new InMemoryUserDetailsManager(administrador);
+        var administradores = new InMemoryUserDetailsManager(administrador);
+
+        return identificador -> {
+            if(administradores.userExists(identificador)) {
+                return administradores.loadUserByUsername(identificador);
+            }
+
+            return usuarioAutenticacionService.cargarPorEmail(identificador);
+        };
     }
 
 }
