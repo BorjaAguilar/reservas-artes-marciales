@@ -26,7 +26,7 @@ El gimnasio será responsable de dar de alta a los usuarios.
 - Podrá haber clases de distintas disciplinas al mismo tiempo.
 - Un usuario podrá reservar varias clases el mismo día, siempre que sus horarios no se solapen.
 - Una clase podrá empezar justo cuando termine otra que el usuario tenga reservada.
-- Un usuario no podrá reservar dos veces la misma clase.
+- Un usuario no podrá tener dos reservas para la misma clase.
 - No se admitirán reservas cuando las 30 plazas estén ocupadas.
 - El usuario podrá cancelar una reserva antes del inicio de la clase.
 - Desde el instante de inicio, no se permitirá cancelar.
@@ -38,7 +38,7 @@ El gimnasio será responsable de dar de alta a los usuarios.
 
 - Java y Spring Boot para el servidor.
 - Spring Data JPA e Hibernate para el acceso a los datos.
-- PostgreSQL para almacenar disciplinas, sesiones y usuarios.
+- PostgreSQL para almacenar disciplinas, sesiones, usuarios y reservas.
 - Flyway para gestionar las migraciones de la base de datos.
 - Spring Security para la autenticación, los permisos y la protección CSRF.
 - BCrypt para generar y comprobar hashes de contraseñas.
@@ -66,7 +66,7 @@ El servidor dispone de las siguientes rutas:
 | GET | `/api/csrf` | Obtención del token CSRF. | Usuario autenticado o administrador. |
 | POST | `/api/usuarios` | Alta de usuarios. | Administrador y token CSRF válido. |
 
-Las disciplinas, las sesiones y los usuarios se representan mediante entidades JPA y se almacenan en PostgreSQL.
+Las disciplinas, las sesiones, los usuarios y las reservas se representan mediante entidades JPA. Flyway crea sus tablas en PostgreSQL.
 
 Los controladores atienden las peticiones HTTP y delegan las operaciones en servicios. Los servicios reciben sus dependencias mediante inyección por constructor y utilizan repositorios para acceder a los datos.
 
@@ -85,9 +85,13 @@ La autenticación utiliza HTTP Basic y admite dos tipos de cuenta:
 
 Spring Security comprueba las contraseñas mediante BCrypt. Las cuentas de usuarios con `activo = false` se rechazan durante la autenticación.
 
-Existen 28 pruebas automatizadas. También se han comprobado manualmente las consultas, el alta protegida y la autenticación de un usuario con PostgreSQL.
+El modelo de reservas relaciona un usuario con una sesión y registra su estado y el instante de creación. La base de datos impide duplicar la combinación de usuario y sesión y exige que ambos existan.
 
-Las reservas, las cancelaciones, la interfaz y el calendario semanal están pendientes de implementación.
+`ReservaRepository` permite guardar reservas, buscarlas por usuario y sesión y contarlas por sesión y estado. Estas operaciones se han comprobado mediante pruebas de integración con H2.
+
+Existen 31 pruebas automatizadas. También se han comprobado manualmente las consultas, el alta protegida y la autenticación de un usuario con PostgreSQL, además de la creación de la tabla de reservas mediante Flyway.
+
+La creación y cancelación de reservas mediante la API, el control de plazas y solapamientos, la interfaz y el calendario semanal están pendientes de implementación.
 
 ## Organización del código
 
@@ -98,6 +102,7 @@ El código se agrupa por funcionalidad dentro de `com.borja.reservas`:
 | `disciplina` | Entidad, controlador, servicio y repositorio de disciplinas. |
 | `claseprogramada` | Entidad, controlador, servicio y repositorio de sesiones. |
 | `usuario` | Entidad, repositorio, servicios de alta y autenticación, controlador, DTO y tratamiento de errores del alta. |
+| `reserva` | Entidad `Reserva`, enum `EstadoReserva` y repositorio de reservas. |
 | `seguridad` | Controladores de identidad y CSRF, y DTO de identidad autenticada. |
 | `config` | Configuración de BCrypt, reglas de seguridad y búsqueda de cuentas para la autenticación. |
 
@@ -240,6 +245,7 @@ Las migraciones se encuentran en `backend/src/main/resources/db/migration`.
 | `V3__crear_tabla_clases_programadas.sql` | Crea `reservas.clase_programada` y su clave foránea hacia disciplinas. |
 | `V4__insertar_clases_programadas.sql` | Establece el siguiente identificador en `101` e inserta tres sesiones de ejemplo. |
 | `V5__crear_tabla_usuarios.sql` | Crea `reservas.usuario`, sin insertar usuarios iniciales. |
+| `V6__crear_tabla_reservas.sql` | Crea `reservas.reserva`, sus claves foráneas y las restricciones de unicidad y estado. |
 
 ### Tabla de disciplinas
 
@@ -262,6 +268,29 @@ La restricción `fk_clase_programada_disciplina` relaciona `disciplina_id` con `
 - `email`: texto obligatorio, único y con una longitud máxima de 254 caracteres.
 - `password_hash`: campo obligatorio de hasta 255 caracteres para el hash de la contraseña.
 - `activo`: indicador obligatorio, con valor predeterminado `true`.
+
+### Tabla de reservas
+
+- `id`: clave primaria de tipo `BIGINT`, generada mediante una columna de identidad.
+- `usuario_id`: identificador obligatorio de un usuario existente.
+- `clase_programada_id`: identificador obligatorio de una sesión existente.
+- `estado`: texto obligatorio de hasta 10 caracteres, con valor predeterminado `ACTIVA`.
+- `creada_en`: instante obligatorio de creación, almacenado como `TIMESTAMP WITH TIME ZONE`, con valor predeterminado `CURRENT_TIMESTAMP`.
+
+La tabla contiene estas restricciones:
+
+| Restricción | Función |
+|---|---|
+| `fk_reserva_usuario` | Relaciona `usuario_id` con `reservas.usuario.id`. |
+| `fk_reserva_clase_programada` | Relaciona `clase_programada_id` con `reservas.clase_programada.id`. |
+| `uq_reserva_usuario_clase` | Impide guardar más de una fila para la misma combinación de usuario y sesión. |
+| `ck_reserva_estado` | Solo admite los estados `ACTIVA` y `CANCELADA`. |
+
+La unicidad de usuario y sesión se aplica con independencia del estado. El diseño mantiene una sola fila por combinación; la futura cancelación o reactivación deberá actualizar esa fila.
+
+V6 no inserta reservas iniciales.
+
+### Datos iniciales e historial
 
 Los datos iniciales incluyen cinco disciplinas y tres sesiones ficticias del 23 de noviembre de 2026. Las sesiones reciben los identificadores `101`, `102` y `103`.
 
@@ -552,7 +581,7 @@ La consulta utiliza `ClaseProgramadaRepository`. Tanto el listado completo como 
 
 Las sesiones 101 y 102 comparten horario y corresponden a disciplinas distintas. La sesión 103 empieza cuando terminan las anteriores.
 
-Los datos iniciales son ficticios y sus fechas están fijadas en V4. Todavía no se gestionan reservas ni se calculan plazas disponibles.
+Los datos iniciales son ficticios y sus fechas están fijadas en V4. La API todavía no permite realizar reservas ni consultar plazas disponibles.
 
 ### Filtrar por fechas
 
@@ -754,6 +783,65 @@ ORDER BY id;
 
 V5 no inserta usuarios iniciales. Los usuarios aparecen al realizar altas desde la aplicación.
 
+## Modelo de reservas
+
+### Entidad y estados
+
+`Reserva` representa una reserva asociada a un usuario y una sesión. Contiene:
+
+| Atributo | Tipo Java | Finalidad |
+|---|---|---|
+| `id` | `Long` | Identificador generado por la base de datos. |
+| `usuarioId` | `long` | Identificador del usuario. |
+| `claseProgramadaId` | `long` | Identificador de la sesión. |
+| `estado` | `EstadoReserva` | Estado de la reserva. |
+| `creadaEn` | `Instant` | Instante de creación. |
+
+El enum `EstadoReserva` define los valores `ACTIVA` y `CANCELADA`.
+
+Una nueva instancia se crea con estado `ACTIVA`. Su constructor recibe el identificador del usuario, el identificador de la sesión y el instante de creación.
+
+El estado se almacena como texto mediante `@Enumerated(EnumType.STRING)` y `@JdbcTypeCode(SqlTypes.VARCHAR)`, de acuerdo con la columna `VARCHAR(10)` de la migración.
+
+`creadaEn` se mapea con `updatable = false` para excluirlo de las actualizaciones generadas por JPA.
+
+### Repositorio
+
+`ReservaRepository` extiende `JpaRepository<Reserva, Long>` e incluye:
+
+| Método | Función |
+|---|---|
+| `findByUsuarioIdAndClaseProgramadaId(long usuarioId, long claseProgramadaId)` | Busca una reserva por usuario y sesión y devuelve un `Optional<Reserva>`. |
+| `countByClaseProgramadaIdAndEstado(long claseProgramadaId, EstadoReserva estado)` | Cuenta las reservas de una sesión que tienen el estado indicado. |
+
+El repositorio permite contar reservas activas, pero todavía no existe un servicio que utilice ese resultado para controlar el aforo.
+
+### Alcance actual
+
+La entidad, el repositorio y las restricciones de la tabla permiten almacenar reservas y evitar filas duplicadas para el mismo usuario y sesión.
+
+Quedan pendientes:
+
+- El servicio y los endpoints para crear, consultar y cancelar reservas.
+- La asociación de cada operación con el usuario autenticado.
+- El control del límite de 30 plazas.
+- La detección de solapamientos entre las reservas activas del usuario.
+- La comprobación de fechas y horarios para reservar y cancelar.
+- La actualización del estado al cancelar o reactivar una reserva.
+- El tratamiento de peticiones simultáneas para mantener el aforo y las reglas de reserva.
+
+### Comprobación en PostgreSQL
+
+```sql
+SELECT id, usuario_id, clase_programada_id, estado, creada_en
+FROM reservas.reserva
+ORDER BY id;
+```
+
+Tras aplicar V6 en una instalación sin reservas, la consulta devuelve la estructura de la tabla y ninguna fila.
+
+Las reservas creadas durante las pruebas se almacenan en H2 y no aparecen en PostgreSQL.
+
 ## Comprobación del historial de migraciones
 
 Desde el Query Tool de `reservas_artes_marciales`:
@@ -764,7 +852,7 @@ FROM reservas.flyway_schema_history
 ORDER BY installed_rank;
 ```
 
-Las versiones `1`, `2`, `3`, `4` y `5` deben aparecer con `success = true`.
+Las versiones `1`, `2`, `3`, `4`, `5` y `6` deben aparecer con `success = true`.
 
 ## Pruebas
 
@@ -784,7 +872,7 @@ Para ejecutar desde una compilación limpia:
 
 El proyecto utiliza `spring-boot-starter-security-test` para integrar las pruebas de seguridad con MockMvc en Spring Boot 4.
 
-Actualmente se ejecutan 28 pruebas:
+Actualmente se ejecutan 31 pruebas:
 
 | Clase | Número | Comprobaciones |
 |---|---:|---|
@@ -797,10 +885,11 @@ Actualmente se ejecutan 28 pruebas:
 | `UsuarioControllerTests` | 6 | Alta válida, ausencia de CSRF, rol insuficiente, correo inválido, correo duplicado y falta de autenticación. |
 | `UsuarioAutenticacionTests` | 3 | Autenticación de un usuario activo, rechazo de contraseña incorrecta y rechazo de usuario inactivo. |
 | `AutenticacionControllerTests` | 4 | Identidad del usuario mediante HTTP Basic, contraseña incorrecta, ausencia de credenciales y acceso del administrador. |
+| `ReservaRepositoryTests` | 3 | Persistencia y recuperación por usuario y sesión, rechazo de duplicados y recuento por sesión y estado. |
 
-Flyway aplica las cinco migraciones sobre H2. Las pruebas de persistencia utilizan los repositorios JPA.
+Flyway aplica las seis migraciones sobre H2. Las pruebas de persistencia utilizan los repositorios JPA.
 
-Las pruebas de usuarios crean sus propios datos y utilizan `@Transactional` para deshacer los cambios al terminar. Las contraseñas son ficticias.
+Las pruebas de usuarios y reservas crean sus propios datos y utilizan `@Transactional` para deshacer los cambios al terminar. Las contraseñas son ficticias.
 
 `UsuarioControllerTests` utiliza MockMvc para comprobar estados HTTP y contenido JSON. `@WithMockUser` simula usuarios para las pruebas de permisos; no verifica sus contraseñas. Las peticiones que requieren un token válido utilizan `.with(csrf())`.
 
@@ -810,12 +899,14 @@ Las pruebas del servicio de alta verifican que el hash almacenado es diferente d
 
 `AutenticacionControllerTests` envía credenciales mediante `.with(httpBasic(...))`, sin simular el usuario con `@WithMockUser`, y comprueba la identidad devuelta por el endpoint.
 
+`ReservaRepositoryTests` guarda una reserva, vacía el contexto de persistencia y vuelve a consultarla para comprobar sus datos. También verifica la restricción de unicidad y los recuentos por sesión y estado.
+
 `ClaseProgramadaTests` comprueba el modelo directamente, sin arrancar Spring.
 
 La última ejecución comprobada terminó con:
 
 ```text
-Tests run: 28, Failures: 0, Errors: 0, Skipped: 0
+Tests run: 31, Failures: 0, Errors: 0, Skipped: 0
 BUILD SUCCESS
 ```
 
@@ -834,8 +925,9 @@ También se ha comprobado manualmente con PostgreSQL:
 - La autenticación de un usuario del gimnasio y la consulta de su identidad con `ROLE_USER`.
 - La obtención de un token CSRF por ese usuario.
 - El rechazo con HTTP `403` de su intento de dar de alta a otra persona, aun utilizando credenciales y token válidos.
+- La aplicación de V6 y la existencia de la tabla de reservas vacía.
 
-Las reglas de reserva todavía no están implementadas ni se comprueban mediante pruebas.
+La prevención de filas duplicadas para el mismo usuario y sesión ya se comprueba mediante pruebas. Los límites de plazas, los solapamientos y las reglas de creación y cancelación siguen pendientes de implementación y pruebas.
 
 ## Importación y ejecución en IntelliJ IDEA
 
